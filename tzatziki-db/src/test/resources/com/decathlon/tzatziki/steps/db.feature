@@ -5,6 +5,10 @@ Feature: Database operations
     Given the test table has data
     Then after cleaning the test table is empty
 
+  Scenario: Database cleaner restarts the identity of an emptied table
+    Given the test table has data
+    Then after deleting its rows and cleaning, the next test table id is 1
+
   # ---- Table-level step definitions (DbBackend) ----
 
   Scenario: Insert data into a table using "will contain"

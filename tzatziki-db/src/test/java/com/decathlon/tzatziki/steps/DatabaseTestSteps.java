@@ -95,6 +95,22 @@ public class DatabaseTestSteps {
     }
 
     @SneakyThrows
+    @Then("after deleting its rows and cleaning, the next test table id is 1")
+    public void the_identity_of_an_emptied_table_is_restarted() {
+        try (Connection connection = dataSource.getConnection();
+             Statement stmt = connection.createStatement()) {
+            stmt.execute("DELETE FROM test_table");
+        }
+        DatabaseCleaner.clean(dataSource, "public");
+        try (Connection connection = dataSource.getConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery("INSERT INTO test_table (name) VALUES ('test') RETURNING id")) {
+            rs.next();
+            assertThat(rs.getInt(1)).isEqualTo(1);
+        }
+    }
+
+    @SneakyThrows
     @Given("^the \"([^\"]+)\" table has a row$")
     public void the_quoted_table_has_a_row(String table) {
         try (Connection connection = dataSource.getConnection();
