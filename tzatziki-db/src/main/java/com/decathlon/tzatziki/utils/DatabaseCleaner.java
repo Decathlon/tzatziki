@@ -19,32 +19,34 @@ public class DatabaseCleaner {
     private static final List<String> DEFAULT_TABLES_NOT_TO_BE_CLEANED = List.of("flyway_schema_history");
     private static final List<String> TABLES_NOT_TO_BE_CLEANED = new ArrayList<>(DEFAULT_TABLES_NOT_TO_BE_CLEANED);
 
-    private static final String TABLES_OF_SCHEMA = """
+    /**
+     * Finds the tables of the schema that need truncating: those with allocated heap pages (non-empty or written
+     * since the last truncate) or owning a serial/identity sequence that has been used since the last reset.
+     */
+    private static final String DIRTY_TABLES_QUERY = """
+            SELECT c.relname
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ? AND c.relkind IN ('r', 'p')
+              AND (pg_relation_size(c.oid) > 0 OR EXISTS (
+                  SELECT 1 FROM pg_depend d
+                  JOIN pg_sequence s ON s.seqrelid = d.objid
+                  WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+                    AND d.refobjid = c.oid AND d.deptype IN ('a', 'i')
+                    AND pg_sequence_last_value(s.seqrelid) IS NOT NULL
+              ))
             """;
 
     /**
-     * Flags the tables owning a serial or identity sequence that has been used since it was created or last restarted.
-     * The CASE prevents the planner from calling pg_sequence_last_value on non-sequence relations (e.g. TOAST tables).
-     */
-    private static final String SEQUENCE_USED_QUERY = """
-            SELECT c.relname, EXISTS (
-                SELECT 1 FROM pg_depend d
-                JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
-                WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
-                  AND d.refobjid = c.oid AND d.deptype IN ('a', 'i')
-                  AND CASE WHEN s.relkind = 'S' THEN pg_sequence_last_value(s.oid) END IS NOT NULL
-            )
-            """ + TABLES_OF_SCHEMA;
-
-    /**
-     * Flags the tables having at least one trigger to toggle: disabled ones to enable (=), or enabled ones to disable (<>).
+     * Finds the tables of the schema having at least one trigger to toggle: disabled ones to enable (=), or enabled ones to disable (<>).
      */
     private static final String TRIGGER_TO_TOGGLE_QUERY = """
-            SELECT c.relname, EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgenabled %s 'D')
-            """ + TABLES_OF_SCHEMA;
+            SELECT c.relname
+            FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = ? AND c.relkind IN ('r', 'p')
+              AND EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.oid AND t.tgenabled %s 'D')
+            """;
 
     /**
      * Add a list of tables that won't be cleaned by autoclean mechanism.
@@ -81,13 +83,13 @@ public class DatabaseCleaner {
     }
 
     /**
-     * Truncates, in a single statement, the tables of the schema that need it: the ones containing rows
+     * Truncates, in a single statement, the tables of the schema that need it: the ones with allocated data pages
      * and the ones owning a sequence that has been used since the last reset.
      */
     @SneakyThrows
     public static void clean(DataSource dataSource, String schema) {
         inTransaction(dataSource, connection -> {
-            List<String> tables = dirtyTables(connection, findTables(connection, schema, SEQUENCE_USED_QUERY));
+            List<String> tables = findTables(connection, schema, DIRTY_TABLES_QUERY);
             if (!tables.isEmpty()) {
                 execute(connection, "TRUNCATE %s RESTART IDENTITY CASCADE".formatted(String.join(", ", tables)));
             }
@@ -108,9 +110,13 @@ public class DatabaseCleaner {
     @SneakyThrows
     public static void setTriggers(DataSource dataSource, String schema, TriggerStatus status) {
         inTransaction(dataSource, connection -> {
-            for (Table table : findTables(connection, schema, TRIGGER_TO_TOGGLE_QUERY.formatted(status == TriggerStatus.enable ? "=" : "<>"))) {
-                if (table.flagged()) {
-                    execute(connection, "ALTER TABLE %s %s TRIGGER ALL".formatted(table.qualifiedName(), status));
+            List<String> tables = findTables(connection, schema, TRIGGER_TO_TOGGLE_QUERY.formatted(status == TriggerStatus.enable ? "=" : "<>"));
+            if (!tables.isEmpty()) {
+                try (Statement statement = connection.createStatement()) {
+                    for (String table : tables) {
+                        statement.addBatch("ALTER TABLE %s %s TRIGGER ALL".formatted(table, status)); // NOSONAR identifiers come from the database metadata
+                    }
+                    statement.executeBatch();
                 }
             }
         });
@@ -122,18 +128,17 @@ public class DatabaseCleaner {
     }
 
     /**
-     * Lists the tables of the schema not excluded from cleaning, along with a boolean flag computed by the query.
-     * The query takes the schema as parameter and returns the table name and the flag.
+     * Lists the qualified names of the tables of the schema matching the query and not excluded from cleaning.
      */
-    private static List<Table> findTables(Connection connection, String schema, String query) throws SQLException {
-        List<Table> tables = new ArrayList<>();
+    private static List<String> findTables(Connection connection, String schema, String query) throws SQLException {
+        List<String> tables = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(query)) {
             statement.setString(1, schema);
             try (ResultSet resultSet = statement.executeQuery()) {
                 while (resultSet.next()) {
                     String table = resultSet.getString(1);
                     if (TABLES_NOT_TO_BE_CLEANED.stream().noneMatch(table::matches)) {
-                        tables.add(new Table(quote(schema) + "." + quote(table), resultSet.getBoolean(2)));
+                        tables.add(quote(schema) + "." + quote(table));
                     }
                 }
             }
@@ -141,40 +146,9 @@ public class DatabaseCleaner {
         return tables;
     }
 
-    /**
-     * Returns the tables containing rows, checked in a single query, or flagged as having a used sequence.
-     */
-    private static List<String> dirtyTables(Connection connection, List<Table> tables) throws SQLException {
-        List<String> dirtyTables = new ArrayList<>();
-        List<String> existenceChecks = new ArrayList<>();
-        for (int i = 0; i < tables.size(); i++) {
-            Table table = tables.get(i);
-            if (!table.flagged()) {
-                existenceChecks.add("SELECT %d WHERE EXISTS (SELECT 1 FROM %s)".formatted(i, table.qualifiedName()));
-            }
-        }
-        boolean[] notEmpty = new boolean[tables.size()];
-        if (!existenceChecks.isEmpty()) {
-            try (Statement statement = connection.createStatement();
-                 ResultSet resultSet = statement.executeQuery(String.join(" UNION ALL ", existenceChecks))) { // NOSONAR identifiers come from the database metadata
-                while (resultSet.next()) {
-                    notEmpty[resultSet.getInt(1)] = true;
-                }
-            }
-        }
-        for (int i = 0; i < tables.size(); i++) {
-            if (tables.get(i).flagged() || notEmpty[i]) {
-                dirtyTables.add(tables.get(i).qualifiedName());
-            }
-        }
-        return dirtyTables;
-    }
-
     private static String quote(String identifier) {
         return "\"" + identifier.replace("\"", "\"\"") + "\"";
     }
-
-    private record Table(String qualifiedName, boolean flagged) {}
 
     private static void execute(Connection connection, String sql) throws SQLException {
         try (Statement statement = connection.createStatement()) {
