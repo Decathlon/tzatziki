@@ -37,7 +37,7 @@ tzatziki-spring-jpa  (thin Spring bridge)
 **Purpose**: Database-level test operations using plain JDBC.
 
 **Key classes**:
-- `DatabaseCleaner` — Truncates tables via raw SQL `Connection`/`Statement`. Supports schema-scoped cleaning and trigger management.
+- `DatabaseCleaner` — Truncates tables via raw SQL `Connection`/`Statement`. Supports schema-scoped cleaning and trigger management. Only the tables containing rows or owning a used sequence are cleaned, in a single `TRUNCATE` or, with the opt-in `DELETE` strategy, in batched `DELETE`s run with `session_replication_role = replica`, and only the tables whose triggers are not in the requested state are altered.
 - `JdbcBackend` — Default `DbBackend` implementation for dynamic INSERT / SELECT / COUNT operations.
 - `InsertionMode` — Enum (`DEFAULT`, `ONLY`) controlling whether to truncate before insert.
 - `DatabaseSteps` — Cucumber steps: trigger enable/disable, DataSource registry, `@Before(order=100)` autoclean hook.

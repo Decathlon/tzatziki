@@ -7,6 +7,12 @@ Cucumber step definitions for table-level SQL/JDBC database testing **without JP
 Only **PostgreSQL** is supported: cleanup uses `TRUNCATE ... RESTART IDENTITY CASCADE` and trigger management uses
 `ALTER TABLE ... DISABLE|ENABLE TRIGGER ALL`. Other databases will fail on cleanup and trigger steps.
 
+Before each scenario, only the tables having rows or a used sequence are cleaned. TRUNCATE recreates the files of
+every table it empties, which is slow on many small tables: `DatabaseCleaner.setStrategy(CleanStrategy.DELETE)` uses
+`DELETE` with `session_replication_role = replica` (superuser required, like trigger management) and restarts the
+sequences instead. Unlike `TRUNCATE ... CASCADE`, it does not empty the tables referencing the cleaned ones when they
+are excluded from cleaning or in a schema not cleaned.
+
 ## Dependency
 
 ```xml
