@@ -1,19 +1,52 @@
 @db
 Feature: Database operations
 
-  Scenario: Database cleaner truncates tables
-    Given the test table has data
+  Scenario Outline: Database cleaner empties tables with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
+    And the test table has data
     Then after cleaning the test table is empty
 
-  Scenario: Database cleaner restarts the identity of an emptied table
-    Given the test table has data
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner restarts the identity of an emptied table with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
+    And the test table has data
     Then after deleting its rows and cleaning, the next test table id is 1
 
-  Scenario: Database cleaner restarts a sequence moved without being called
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner restarts a sequence moved without being called with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
     Then after moving the test table sequence and cleaning, the next test table id is 1
 
-  Scenario: Database cleaner truncates the children of a parent table living in another schema
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner empties the children of a parent table living in another schema with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
     Then after cleaning the public schema, the partition of the events table in the inventory schema is empty
+
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner ignores triggers and foreign keys with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
+    Then after cleaning an owner with a pet, both tables are empty without firing the delete trigger
+
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
 
   # ---- Table-level step definitions (DbBackend) ----
 

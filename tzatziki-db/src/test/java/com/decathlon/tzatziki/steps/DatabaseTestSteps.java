@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.utils.DatabaseCleaner;
+import io.cucumber.java.After;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import lombok.SneakyThrows;
@@ -71,9 +72,53 @@ public class DatabaseTestSteps {
             stmt.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER, kind VARCHAR(10)) PARTITION BY LIST (kind)");
             stmt.execute("CREATE TABLE IF NOT EXISTS inventory.events_a PARTITION OF events FOR VALUES IN ('a')");
 
+            // Referenced table with a DELETE trigger, for the DELETE cleaning strategy
+            stmt.execute("CREATE TABLE IF NOT EXISTS owners (id SERIAL PRIMARY KEY)");
+            stmt.execute("CREATE TABLE IF NOT EXISTS pets (id SERIAL PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES owners(id))");
+            stmt.execute("""
+                CREATE OR REPLACE FUNCTION log_delete() RETURNS TRIGGER AS $$
+                BEGIN
+                    INSERT INTO audit_log (table_name, operation) VALUES (TG_TABLE_NAME, TG_OP);
+                    RETURN OLD;
+                END;
+                $$ LANGUAGE plpgsql;
+            """);
+            stmt.execute("""
+                CREATE OR REPLACE TRIGGER owners_delete_trigger
+                AFTER DELETE ON owners
+                FOR EACH ROW EXECUTE FUNCTION log_delete();
+            """);
+
             // Tables whose names require quoting
             stmt.execute("CREATE TABLE IF NOT EXISTS \"audit-events\" (id SERIAL PRIMARY KEY)");
             stmt.execute("CREATE TABLE IF NOT EXISTS \"MixedCase\" (id SERIAL PRIMARY KEY)");
+        }
+    }
+
+    @Given("^the cleaner uses the (TRUNCATE|DELETE) strategy$")
+    public void the_cleaner_uses_the_strategy(DatabaseCleaner.CleanStrategy strategy) {
+        DatabaseCleaner.setStrategy(strategy);
+    }
+
+    @After
+    public void resetCleanStrategy() {
+        DatabaseCleaner.setStrategy(DatabaseCleaner.CleanStrategy.TRUNCATE);
+    }
+
+    @SneakyThrows
+    @Then("after cleaning an owner with a pet, both tables are empty without firing the delete trigger")
+    public void cleaning_does_not_fire_triggers_nor_foreign_keys() {
+        try (Connection connection = dataSource.getConnection();
+             Statement stmt = connection.createStatement()) {
+            stmt.execute("INSERT INTO owners (id) VALUES (1)");
+            stmt.execute("INSERT INTO pets (owner_id) VALUES (1)");
+        }
+        DatabaseCleaner.clean(dataSource, "public");
+        try (Connection connection = dataSource.getConnection();
+             Statement stmt = connection.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT (SELECT count(*) FROM owners) + (SELECT count(*) FROM pets) + (SELECT count(*) FROM audit_log)")) {
+            rs.next();
+            assertThat(rs.getInt(1)).isZero();
         }
     }
 
@@ -123,7 +168,7 @@ public class DatabaseTestSteps {
 
     @SneakyThrows
     @Then("after cleaning the public schema, the partition of the events table in the inventory schema is empty")
-    public void the_children_of_a_parent_in_another_schema_are_truncated() {
+    public void the_children_of_a_parent_in_another_schema_are_cleaned() {
         try (Connection connection = dataSource.getConnection();
              Statement stmt = connection.createStatement()) {
             stmt.execute("INSERT INTO events (id, kind) VALUES (1, 'a')");

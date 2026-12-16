@@ -20,28 +20,37 @@ public class DatabaseCleaner {
     private static final List<String> TABLES_NOT_TO_BE_CLEANED = new ArrayList<>(DEFAULT_TABLES_NOT_TO_BE_CLEANED);
 
     /**
-     * Finds the tables of the schema that need truncating: those with allocated heap pages (non-empty or written
-     * since the last truncate), owning a serial/identity sequence not at its start value, or having children in
-     * another schema (truncating a parent also truncates its children, which are not checked with this schema).
+     * Finds the tables of the schema that need cleaning: those having rows (including the rows of their inheritance
+     * children or partitions, wherever they live) or owning a serial/identity sequence not at its start value.
      */
     private static final String DIRTY_TABLES_QUERY = """
             SELECT c.relname
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = ? AND c.relkind IN ('r', 'p')
-              AND (pg_relation_size(c.oid) > 0 OR EXISTS (
+              AND (query_to_xml(format('SELECT 1 FROM %s LIMIT 1', c.oid::regclass), false, true, '')::text <> ''
+                OR EXISTS (
                   SELECT 1 FROM pg_depend d
                   JOIN pg_sequence s ON s.seqrelid = d.objid
                   WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
                     AND d.refobjid = c.oid AND d.deptype IN ('a', 'i')
                     AND query_to_xml(format('SELECT 1 FROM %s WHERE is_called OR last_value <> %s',
                         s.seqrelid::regclass, s.seqstart), false, true, '')::text <> ''
-              ) OR EXISTS (
-                  SELECT 1 FROM pg_inherits i
-                  JOIN pg_class child ON child.oid = i.inhrelid
-                  WHERE i.inhparent = c.oid AND child.relnamespace <> c.relnamespace
               ))
             """;
+
+    /**
+     * Restarts the serial/identity sequences owned by the given tables.
+     */
+    private static final String RESTART_SEQUENCES_QUERY = """
+            SELECT setval(s.seqrelid::regclass, s.seqstart, false)
+            FROM pg_depend d
+            JOIN pg_sequence s ON s.seqrelid = d.objid
+            WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
+              AND d.refobjid = ANY(?::text[]::regclass[]) AND d.deptype IN ('a', 'i')
+            """;
+
+    private static CleanStrategy strategy = CleanStrategy.TRUNCATE;
 
     /**
      * Finds the tables of the schema having at least one trigger to toggle: disabled ones to enable (=), or enabled ones to disable (<>).
@@ -89,17 +98,43 @@ public class DatabaseCleaner {
     }
 
     /**
-     * Truncates, in a single statement, the tables of the schema that need it: the ones with allocated data pages
-     * and the ones owning a sequence that has been used since the last reset.
+     * Selects how {@link #clean} empties the tables. Defaults to {@link CleanStrategy#TRUNCATE}.
+     */
+    public static void setStrategy(CleanStrategy cleanStrategy) {
+        strategy = cleanStrategy;
+    }
+
+    /**
+     * Empties the tables of the schema that need it (the ones having rows or a sequence used since the last reset)
+     * and restarts their sequences, using the current {@link CleanStrategy}.
      */
     @SneakyThrows
     public static void clean(DataSource dataSource, String schema) {
         inTransaction(dataSource, connection -> {
             List<String> tables = findTables(connection, schema, DIRTY_TABLES_QUERY);
-            if (!tables.isEmpty()) {
+            if (tables.isEmpty()) {
+                return;
+            }
+            if (strategy == CleanStrategy.TRUNCATE) {
                 execute(connection, "TRUNCATE %s RESTART IDENTITY CASCADE".formatted(String.join(", ", tables)));
+            } else {
+                deleteAll(connection, tables);
             }
         });
+    }
+
+    private static void deleteAll(Connection connection, List<String> tables) throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.addBatch("SET LOCAL session_replication_role = replica");
+            for (String table : tables) {
+                statement.addBatch("DELETE FROM " + table); // NOSONAR identifiers come from the database metadata
+            }
+            statement.executeBatch();
+        }
+        try (PreparedStatement statement = connection.prepareStatement(RESTART_SEQUENCES_QUERY)) {
+            statement.setArray(1, connection.createArrayOf("text", tables.toArray()));
+            statement.execute();
+        }
     }
 
     public static void setTriggers(DataSource dataSource, TriggerStatus status) {
@@ -184,6 +219,24 @@ public class DatabaseCleaner {
     @FunctionalInterface
     interface SqlAction {
         void accept(Connection connection) throws SQLException;
+    }
+
+    /**
+     * How {@link #clean} empties the tables.
+     */
+    public enum CleanStrategy {
+        /**
+         * {@code TRUNCATE ... RESTART IDENTITY CASCADE}: also empties the tables referencing the cleaned ones, even
+         * when they are excluded or in another schema.
+         */
+        TRUNCATE,
+        /**
+         * {@code DELETE} with {@code session_replication_role = replica} (requires superuser, like trigger toggling),
+         * so neither triggers nor foreign keys are fired, then restarts the sequences. Much faster on small tables
+         * since TRUNCATE recreates the files of every table, but the tables referencing the cleaned ones are not
+         * emptied unless they are cleaned too.
+         */
+        DELETE
     }
 
     @SuppressWarnings("java:S115")
