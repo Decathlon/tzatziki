@@ -9,6 +9,12 @@ Feature: Database operations
     Given the test table has data
     Then after deleting its rows and cleaning, the next test table id is 1
 
+  Scenario: Database cleaner restarts a sequence moved without being called
+    Then after moving the test table sequence and cleaning, the next test table id is 1
+
+  Scenario: Database cleaner truncates the children of a parent table living in another schema
+    Then after cleaning the public schema, the partition of the events table in the inventory schema is empty
+
   # ---- Table-level step definitions (DbBackend) ----
 
   Scenario: Insert data into a table using "will contain"

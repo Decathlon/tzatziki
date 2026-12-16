@@ -21,7 +21,8 @@ public class DatabaseCleaner {
 
     /**
      * Finds the tables of the schema that need truncating: those with allocated heap pages (non-empty or written
-     * since the last truncate) or owning a serial/identity sequence that has been used since the last reset.
+     * since the last truncate), owning a serial/identity sequence not at its start value, or having children in
+     * another schema (truncating a parent also truncates its children, which are not checked with this schema).
      */
     private static final String DIRTY_TABLES_QUERY = """
             SELECT c.relname
@@ -33,7 +34,12 @@ public class DatabaseCleaner {
                   JOIN pg_sequence s ON s.seqrelid = d.objid
                   WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass
                     AND d.refobjid = c.oid AND d.deptype IN ('a', 'i')
-                    AND pg_sequence_last_value(s.seqrelid) IS NOT NULL
+                    AND query_to_xml(format('SELECT 1 FROM %s WHERE is_called OR last_value <> %s',
+                        s.seqrelid::regclass, s.seqstart), false, true, '')::text <> ''
+              ) OR EXISTS (
+                  SELECT 1 FROM pg_inherits i
+                  JOIN pg_class child ON child.oid = i.inhrelid
+                  WHERE i.inhparent = c.oid AND child.relnamespace <> c.relnamespace
               ))
             """;
 
