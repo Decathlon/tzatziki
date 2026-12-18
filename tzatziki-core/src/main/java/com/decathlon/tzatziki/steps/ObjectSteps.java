@@ -1,7 +1,6 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.utils.*;
-import com.github.jknack.handlebars.EscapingStrategy;
 import com.github.jknack.handlebars.Handlebars;
 import com.github.jknack.handlebars.Helper;
 import com.github.jknack.handlebars.helper.ConditionalHelpers;
@@ -81,12 +80,14 @@ public class ObjectSteps {
 
     public static final Pattern LIST = Pattern.compile("(.+)\\[(\\d+)]");
     public static final Pattern SUBSTRING = Pattern.compile("(.+)\\[(\\d+)-(\\d*)]");
+    // since handlebars 4.6.0 {{@now}} is read as a data variable: it must be escaped as {{[@now]}} to be looked up as a property
+    private static final Pattern TIME_VARIABLE = Pattern.compile("(\\{\\{\\{?\\s*)@(?!(?:index|key|first|last|root|level)\\b)(\\w+)(\\s*}}}?)");
     public static final Pattern INLINE_VARIABLE = Pattern.compile(VARIABLE + ": (.*)");
 
     @SuppressWarnings("UnstableApiUsage")
     public static final Handlebars handlebars = new Handlebars()
             .with((value, next) -> Mapper.toJson(value))
-            .with(EscapingStrategy.NOOP) // we don't want to escape the templated content, it will be written as it is
+            .with(value -> value instanceof CharSequence ? Mapper.toJson(value.toString()) : value) // handlebars >= 4.6.0 ignores the formatter for CharSequence, so it is applied here (no HTML escaping: the templated content is written as it is)
             .registerHelpers(ConditionalHelpers.class)
             .registerHelper("math", new MathHelper())
             .registerHelper("split", (Helper<String>) (context, options) -> {
@@ -485,7 +486,7 @@ public class ObjectSteps {
         if (content == null) return null;
 
         if (content.contains("{{")) {
-            content = handlebars.compileInline(content).apply(dynamicContext);
+            content = handlebars.compileInline(TIME_VARIABLE.matcher(content).replaceAll("$1[@$2]$3")).apply(dynamicContext);
         }
 
         return content;

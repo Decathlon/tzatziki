@@ -491,6 +491,19 @@ Feature: to interact with objects in the context
     Then id == "?isUUID"
     And created_at == "{{@now}}"
 
+  Scenario: a yaml variable is rendered as json when templated inside a json list
+    Given that container is:
+      """yml
+      _id: 1
+      name: bob
+      """
+    And that list is "[{{container}}]"
+    Then list is equal to:
+      """yml
+      - _id: 1
+        name: bob
+      """
+
   Scenario Template: we can use the conditional helpers in handlebar
     Given that object is a Map:
       """hbs
