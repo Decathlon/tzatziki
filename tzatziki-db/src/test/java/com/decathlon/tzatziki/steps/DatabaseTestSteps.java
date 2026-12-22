@@ -89,6 +89,25 @@ public class DatabaseTestSteps {
                 FOR EACH ROW EXECUTE FUNCTION log_delete();
             """);
 
+            // Parent table whose child, in another schema, has its own sequence
+            stmt.execute("CREATE TABLE IF NOT EXISTS documents (name VARCHAR(255))");
+            stmt.execute("CREATE TABLE IF NOT EXISTS inventory.invoices (id SERIAL) INHERITS (documents)");
+
+            // Table whose sequence values are cached by each session
+            stmt.execute("CREATE TABLE IF NOT EXISTS cached_ids (id SERIAL PRIMARY KEY)");
+            stmt.execute("ALTER SEQUENCE cached_ids_id_seq CACHE 10");
+
+            // Schema cleaned by a non-superuser: an excluded table it cannot read, and a table whose rows are hidden from it
+            stmt.execute("CREATE ROLE restricted_user");
+            stmt.execute("CREATE SCHEMA restricted");
+            stmt.execute("GRANT USAGE ON SCHEMA restricted TO restricted_user");
+            stmt.execute("CREATE TABLE restricted.flyway_schema_history (id SERIAL)");
+            stmt.execute("CREATE TABLE restricted.hidden_rows (id INTEGER)");
+            stmt.execute("ALTER TABLE restricted.hidden_rows OWNER TO restricted_user");
+            stmt.execute("CREATE TABLE restricted.visible_rows (id INTEGER)");
+            stmt.execute("ALTER TABLE restricted.visible_rows OWNER TO restricted_user");
+            stmt.execute("ALTER TABLE restricted.hidden_rows ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY");
+
             // Tables whose names require quoting
             stmt.execute("CREATE TABLE IF NOT EXISTS \"audit-events\" (id SERIAL PRIMARY KEY)");
             stmt.execute("CREATE TABLE IF NOT EXISTS \"MixedCase\" (id SERIAL PRIMARY KEY)");
@@ -183,10 +202,62 @@ public class DatabaseTestSteps {
     }
 
     @SneakyThrows
+    @Then("after cleaning the public schema, the sequence of a child table in the inventory schema is restarted")
+    public void the_sequences_of_the_children_are_restarted() {
+        try (Connection connection = dataSource.getConnection()) {
+            String insert = "INSERT INTO inventory.invoices (name) VALUES ('test') RETURNING id";
+            queryInt(connection, insert);
+            DatabaseCleaner.clean(dataSource, "public");
+            assertThat(queryInt(connection, insert)).isEqualTo(1);
+
+            // the child is already empty: only its sequence needs cleaning
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("DELETE FROM inventory.invoices");
+            }
+            DatabaseCleaner.clean(dataSource, "public");
+            assertThat(queryInt(connection, insert)).isEqualTo(1);
+        }
+    }
+
+    @SneakyThrows
+    @Then("after cleaning, a connection opened before does not use its cached sequence values")
+    public void the_cached_sequence_values_are_discarded() {
+        try (Connection connection = dataSource.getConnection()) {
+            String insert = "INSERT INTO cached_ids DEFAULT VALUES RETURNING id";
+            queryInt(connection, insert);
+            DatabaseCleaner.clean(dataSource, "public");
+            assertThat(queryInt(connection, insert)).isEqualTo(1);
+        }
+    }
+
+    @SneakyThrows
+    @Then("^a non-superuser can clean the (visible|hidden)_rows table next to an excluded table it cannot read$")
+    public void a_non_superuser_can_clean(String visibility) {
+        String table = "restricted." + visibility + "_rows";
+        PGSimpleDataSource restricted = new PGSimpleDataSource();
+        restricted.setUrl(postgres.getJdbcUrl());
+        restricted.setUser(postgres.getUsername());
+        restricted.setPassword(postgres.getPassword());
+        restricted.setOptions("-c role=restricted_user");
+        try (Connection connection = dataSource.getConnection()) {
+            try (Statement stmt = connection.createStatement()) {
+                stmt.execute("INSERT INTO " + table + " VALUES (1)");
+            }
+            DatabaseCleaner.clean(restricted, "restricted");
+            assertThat(queryInt(connection, "SELECT count(*) FROM " + table)).isZero();
+        }
+    }
+
+    @SneakyThrows
     private int nextTestTableId() {
-        try (Connection connection = dataSource.getConnection();
-             Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery("INSERT INTO test_table (name) VALUES ('test') RETURNING id")) {
+        try (Connection connection = dataSource.getConnection()) {
+            return queryInt(connection, "INSERT INTO test_table (name) VALUES ('test') RETURNING id");
+        }
+    }
+
+    @SneakyThrows
+    private static int queryInt(Connection connection, String sql) {
+        try (Statement stmt = connection.createStatement(); ResultSet rs = stmt.executeQuery(sql)) {
             rs.next();
             return rs.getInt(1);
         }

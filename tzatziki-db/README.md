@@ -11,7 +11,8 @@ Before each scenario, only the tables having rows or a used sequence are cleaned
 every table it empties, which is slow on many small tables: `DatabaseCleaner.setStrategy(CleanStrategy.DELETE)` uses
 `DELETE` with `session_replication_role = replica` (superuser required, like trigger management) and restarts the
 sequences instead. Unlike `TRUNCATE ... CASCADE`, it does not empty the tables referencing the cleaned ones when they
-are excluded from cleaning or in a schema not cleaned.
+are excluded from cleaning or in a schema not cleaned. `ENABLE ALWAYS` and `ENABLE REPLICA` triggers are still fired by
+these `DELETE`s: keep the default `TRUNCATE` strategy if your schema has some on `DELETE`.
 
 ## Dependency
 

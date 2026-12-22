@@ -48,6 +48,32 @@ Feature: Database operations
       | TRUNCATE |
       | DELETE   |
 
+  Scenario Outline: Database cleaner restarts the sequences of the children of a parent table with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
+    Then after cleaning the public schema, the sequence of a child table in the inventory schema is restarted
+
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner discards the sequence values cached by other connections with the <strategy> strategy
+    Given the cleaner uses the <strategy> strategy
+    Then after cleaning, a connection opened before does not use its cached sequence values
+
+    Examples:
+      | strategy |
+      | TRUNCATE |
+      | DELETE   |
+
+  Scenario Outline: Database cleaner works with a non-superuser on <visibility> rows
+    Then a non-superuser can clean the <visibility>_rows table next to an excluded table it cannot read
+
+    Examples:
+      | visibility |
+      | visible    |
+      | hidden     |
+
   # ---- Table-level step definitions (DbBackend) ----
 
   Scenario: Insert data into a table using "will contain"
