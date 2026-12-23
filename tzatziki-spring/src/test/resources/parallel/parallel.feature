@@ -38,6 +38,12 @@ Feature: scenarios mocking the same url at the same time
       | jdk | Darth |
       | jdk | Luke |
       | jdk | Leia |
+      | apache | Darth |
+      | apache | Luke |
+      | apache | Leia |
+      | reactor | Darth |
+      | reactor | Luke |
+      | reactor | Leia |
 
   Scenario Outline: the ExecutorService beans carry the lane (<name>)
     Given that calling "http://backend/greeting" will return "Hello <name>"

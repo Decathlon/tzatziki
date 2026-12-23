@@ -36,6 +36,9 @@ public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
             }
             if (ClassUtils.isPresent("net.bytebuddy.agent.ByteBuddyAgent", context.getClassLoader())) {
                 LanePools.install();
+                if (ClassUtils.isPresent("com.decathlon.tzatziki.steps.HttpSteps", context.getClassLoader())) {
+                    LaneHttpClients.install();
+                }
                 if (ClassUtils.isPresent("org.mockito.Mockito", context.getClassLoader())) {
                     LaneMocks.install(context);
                 }
@@ -52,11 +55,7 @@ public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
                 if (ClassUtils.isPresent("org.springframework.web.server.WebFilter", context.getClassLoader())) {
                     registry.registerBeanDefinition("tzatzikiLaneWebFilter", new RootBeanDefinition(LaneWebFilter.class));
                 }
-                if (ClassUtils.isPresent("io.micrometer.context.ContextRegistry", context.getClassLoader())) {
-                    LaneThreadLocalAccessor.register();
-                } else {
-                    log.warn("add io.micrometer:context-propagation to the test classpath if your scenarios running in parallel use mocks or data from the Reactor threads");
-                }
+                LaneThreadLocalAccessor.register();
             }
         }
     }

@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -119,6 +120,7 @@ public class ParallelConfiguration {
 
         private static final String BACKEND = "http://backend/greeting";
         private static final HttpClient JDK_CLIENT = HttpClient.newHttpClient();
+        private static final HttpComponentsClientHttpRequestFactory APACHE_CLIENT = new HttpComponentsClientHttpRequestFactory();
         private static final Map<String, ExecutorService> PRIVATE_POOLS = Map.of(
                 "fixed", Executors.newFixedThreadPool(2),
                 "fork-join", new ForkJoinPool(2));
@@ -159,9 +161,12 @@ public class ParallelConfiguration {
         @GetMapping("/parallel/unmanaged/{client}")
         public String unmanagedClient(@PathVariable String client) throws Exception {
             String url = "http://localhost:" + HttpSteps.localPort + "/greeting";
-            return "jdk".equals(client)
-                    ? JDK_CLIENT.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString()).body()
-                    : new RestTemplate().getForObject(url, String.class);
+            return switch (client) {
+                case "jdk" -> JDK_CLIENT.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString()).body();
+                case "apache" -> new RestTemplate(APACHE_CLIENT).getForObject(url, String.class);
+                case "reactor" -> WebClient.create(url).get().retrieve().bodyToMono(String.class).toFuture().get();
+                default -> new RestTemplate().getForObject(url, String.class);
+            };
         }
 
         @GetMapping("/parallel/executor-service")

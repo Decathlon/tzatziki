@@ -32,8 +32,13 @@ class LaneThreadLocalAccessor implements ThreadLocalAccessor<Integer> {
         Lane.bind(lane);
     }
 
+    // the pipeline carries no lane when it is subscribed without block(), so we keep the one of the thread
     @Override
     public void setValue() {
+    }
+
+    @Override
+    public void restore() {
         setValue(Lane.NONE);
     }
 }
