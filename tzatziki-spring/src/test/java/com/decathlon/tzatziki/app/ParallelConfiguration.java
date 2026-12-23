@@ -2,7 +2,16 @@ package com.decathlon.tzatziki.app;
 
 import com.decathlon.tzatziki.steps.HttpSteps;
 import com.decathlon.tzatziki.utils.HttpUtils;
+import lombok.RequiredArgsConstructor;
 import org.mockito.Mockito;
+import org.quartz.JobBuilder;
+import org.quartz.JobDetail;
+import org.quartz.JobExecutionContext;
+import org.quartz.Scheduler;
+import org.quartz.SchedulerException;
+import org.quartz.SimpleScheduleBuilder;
+import org.quartz.Trigger;
+import org.quartz.TriggerBuilder;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -19,6 +28,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.quartz.QuartzJobBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -93,6 +103,29 @@ public class ParallelConfiguration {
         };
     }
 
+    @Bean
+    public JobDetail greetingJob() {
+        return JobBuilder.newJob(GreetingJob.class).withIdentity("greeting").storeDurably().build();
+    }
+
+    @Bean
+    public Trigger greetingTrigger(JobDetail greetingJob) {
+        return TriggerBuilder.newTrigger().forJob(greetingJob)
+                .withSchedule(SimpleScheduleBuilder.simpleSchedule().withIntervalInMilliseconds(50).repeatForever())
+                .build();
+    }
+
+    @RequiredArgsConstructor
+    public static class GreetingJob extends QuartzJobBean {
+
+        private final ParallelController controller;
+
+        @Override
+        protected void executeInternal(JobExecutionContext context) {
+            controller.refresh("quartz");
+        }
+    }
+
     // what @MockitoSpyBean does, without restarting the application for the other tests
     @Bean
     public Greeter spiedGreeter() {
@@ -158,6 +191,8 @@ public class ParallelConfiguration {
         private Visitor visitor;
         @Autowired
         private Map<String, Greeter> greeters;
+        @Autowired
+        private Scheduler scheduler;
 
         @Autowired
         private WebServerApplicationContext applicationContext;
@@ -224,9 +259,19 @@ public class ParallelConfiguration {
             return webClient.get().uri(BACKEND).retrieve().bodyToMono(String.class);
         }
 
-        @GetMapping("/parallel/scheduled")
-        public String scheduled() {
-            Cache cache = cacheManager.getCache("scheduled");
+        @PutMapping("/parallel/quartz/start")
+        public void startQuartz() throws SchedulerException {
+            scheduler.start();
+        }
+
+        @PutMapping("/parallel/quartz/pause")
+        public void pauseQuartz() throws SchedulerException {
+            scheduler.standby();
+        }
+
+        @GetMapping("/parallel/periodically/{cacheName}")
+        public String periodically(@PathVariable String cacheName) {
+            Cache cache = cacheManager.getCache(cacheName);
             String greeting = cache.get("greeting", String.class);
             if (greeting == null) {
                 cache.put("requested", true);
@@ -237,7 +282,11 @@ public class ParallelConfiguration {
         // only calls the backend when the scenario asked for it, since most of them don't mock it
         @Scheduled(fixedDelay = 50)
         public void refresh() {
-            Cache cache = cacheManager.getCache("scheduled");
+            refresh("scheduled");
+        }
+
+        void refresh(String cacheName) {
+            Cache cache = cacheManager.getCache(cacheName);
             if (cache.evictIfPresent("requested")) {
                 cache.put("greeting", restTemplate.getForObject(BACKEND, String.class));
             }
