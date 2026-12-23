@@ -36,3 +36,6 @@ Feature: scenarios using the same indexes at the same time
       | Han |
       | Rey |
       | Finn |
+
+  Scenario: a scenario without any OpenSearch step doesn't wait for those that have some, although their hooks are executed for it
+    Then the scenario doesn't hold the shared resources

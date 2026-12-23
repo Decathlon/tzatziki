@@ -2,6 +2,7 @@ package com.decathlon.tzatziki.parallel;
 
 import com.decathlon.tzatziki.utils.Fields;
 import io.cucumber.java.Scenario;
+import io.cucumber.plugin.event.PickleStepTestStep;
 import io.cucumber.plugin.event.TestCase;
 import io.cucumber.plugin.event.TestStep;
 import lombok.AccessLevel;
@@ -29,7 +30,9 @@ public final class SharedResources {
             log.warn("couldn't read the steps of the scenario '{}', it will wait for the shared resources", scenario.getName(), e);
             return true;
         }
+        // not the hooks, which are executed for every scenario
         return testCase.getTestSteps().stream()
+                .filter(PickleStepTestStep.class::isInstance)
                 .map(TestStep::getCodeLocation)
                 .anyMatch(SharedResources::isShared);
     }
