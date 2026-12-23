@@ -8,6 +8,7 @@ import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanDefinitionHolder;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.beans.factory.config.Scope;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.BeanDefinitionRegistryPostProcessor;
 
@@ -35,6 +36,8 @@ class LaneBeans implements BeanDefinitionRegistryPostProcessor {
                     BeanDefinition definition = registry.getBeanDefinition(name);
                     BeanDefinitionHolder proxy = ScopedProxyUtils.createScopedProxy(new BeanDefinitionHolder(definition, name), registry, true);
                     definition.setScope(SCOPE);
+                    // the post processors of the application have to see the instances, not the proxy whose fields are empty
+                    ((AbstractBeanDefinition) proxy.getBeanDefinition()).setSynthetic(true);
                     // Spring Boot refuses to override a definition
                     registry.removeBeanDefinition(name);
                     registry.registerBeanDefinition(name, proxy.getBeanDefinition());

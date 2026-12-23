@@ -3,8 +3,10 @@ package com.decathlon.tzatziki.app;
 import com.decathlon.tzatziki.steps.HttpSteps;
 import com.decathlon.tzatziki.utils.HttpUtils;
 import org.mockito.Mockito;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.cache.Cache;
@@ -76,6 +78,19 @@ public class ParallelConfiguration {
     @Bean
     public Visitor visitor() {
         return new Visitor();
+    }
+
+    @Bean
+    public static BeanPostProcessor visitorPostProcessor() {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                if (bean instanceof Visitor && AopUtils.isAopProxy(bean)) {
+                    throw new IllegalStateException("the fields of this proxy are empty");
+                }
+                return bean;
+            }
+        };
     }
 
     // what @MockitoSpyBean does, without restarting the application for the other tests
