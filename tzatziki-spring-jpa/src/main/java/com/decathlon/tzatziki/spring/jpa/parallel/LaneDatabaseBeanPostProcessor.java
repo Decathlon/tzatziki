@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
+import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
 import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 
 import javax.sql.DataSource;
@@ -19,7 +20,7 @@ public class LaneDatabaseBeanPostProcessor implements BeanPostProcessor, Disposa
 
     private static final String POOLED_OPTIMIZER = "hibernate.id.optimizer.pooled.preferred";
 
-    private final Map<String, LaneDatabases> databasesByUrl = new ConcurrentHashMap<>();
+    private final Map<String, LaneDatabases> databases = new ConcurrentHashMap<>();
     private final List<LaneRoutingDataSource> dataSources = new CopyOnWriteArrayList<>();
 
     @Override
@@ -42,19 +43,32 @@ public class LaneDatabaseBeanPostProcessor implements BeanPostProcessor, Disposa
         if (!(bean instanceof DataSource) || bean instanceof DelegatingDataSource) {
             return bean;
         }
+        if (bean instanceof AbstractRoutingDataSource routing) {
+            requireIsolatedTargets(beanName, routing);
+            return bean;
+        }
         if (!(bean instanceof HikariDataSource hikari)) {
             throw new IllegalStateException("the datasource '%s' can't be isolated to run the scenarios in parallel: only HikariCP is supported but it is a %s"
                     .formatted(beanName, bean.getClass().getName()));
         }
         LaneRoutingDataSource dataSource = new LaneRoutingDataSource(hikari,
-                databasesByUrl.computeIfAbsent(String.valueOf(hikari.getJdbcUrl()), url -> new LaneDatabases(beanName, hikari)));
+                databases.computeIfAbsent(LaneDatabases.databaseOf(hikari), database -> new LaneDatabases(beanName, hikari)));
         dataSources.add(dataSource);
         return dataSource;
+    }
+
+    private static void requireIsolatedTargets(String beanName, AbstractRoutingDataSource routing) {
+        routing.getResolvedDataSources().forEach((key, target) -> {
+            if (!(target instanceof DelegatingDataSource || target instanceof AbstractRoutingDataSource)) {
+                throw new IllegalStateException("the datasource '%s' can't be isolated to run the scenarios in parallel: its target '%s' has to be a bean"
+                        .formatted(beanName, key));
+            }
+        });
     }
 
     @Override
     public void destroy() {
         dataSources.forEach(LaneRoutingDataSource::closeLanes);
-        databasesByUrl.values().forEach(LaneDatabases::drop);
+        databases.values().forEach(LaneDatabases::drop);
     }
 }

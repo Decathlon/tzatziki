@@ -351,7 +351,14 @@ Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#runn
 each lane uses its own clone of the database, made after the application has started (and so after your migrations) and
 dropped when it stops.
 
-- Only PostgreSQL with HikariCP is supported, and the user needs the right to create databases.
+- Only PostgreSQL with HikariCP is supported. A datasource that routes to several pools (`AbstractRoutingDataSource`) also is,
+  if these pools are beans.
+- The user of the pool has to be able to clone the database. If it is neither a superuser nor the owner:
+  ```sql
+  ALTER ROLE my_user CREATEDB;
+  GRANT pg_signal_backend TO my_user;
+  ALTER DATABASE my_database IS_TEMPLATE true;
+  ```
 - **All the connections to the original database are terminated** to clone it: use a database dedicated to the tests, like
   one started by Testcontainers.
 - Up to lanes x `maximumPoolSize` connections can be opened.

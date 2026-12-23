@@ -50,7 +50,7 @@ class LaneRoutingDataSource extends DelegatingDataSource {
     }
 
     private HikariDataSource createPool(int lane) {
-        String url = databases.urlOf(lane);
+        String url = databases.urlOf(lane, original);
         HikariConfig config = new HikariConfig();
         original.copyStateTo(config);
         config.setJdbcUrl(url);

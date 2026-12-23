@@ -77,6 +77,12 @@ Feature: to execute scenarios in parallel on the same application, even when the
       | buyer39  | 1039 |
       | buyer40  | 1040 |
 
+  Scenario: a datasource that routes to several pools is isolated as well
+    Given that the users table will contain only:
+      | firstName | lastName |
+      | routed    | Doe      |
+    Then a datasource routing to another pool of the same database finds "routed" in the users table
+
   Scenario: a call that can't be attributed to a scenario fails instead of reaching the wrong one
     Given that calling "http://pricing/prices/ball" will return a status OK_200
     And the users table contains nothing

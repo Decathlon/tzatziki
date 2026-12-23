@@ -42,16 +42,28 @@ class LaneDatabases {
         this.original = original;
         this.server = url.group(1);
         this.database = url.group(2);
-        this.parameters = url.group(3) == null ? "" : url.group(3);
+        this.parameters = parametersOf(original);
+    }
+
+    /**
+     * @return what identifies the database of a pool: several of them can use the same one with different parameters
+     */
+    static String databaseOf(HikariDataSource dataSource) {
+        return String.valueOf(dataSource.getJdbcUrl()).split("\\?", 2)[0];
+    }
+
+    private static String parametersOf(HikariDataSource dataSource) {
+        String url = dataSource.getJdbcUrl();
+        return url.contains("?") ? url.substring(url.indexOf('?')) : "";
     }
 
     boolean isCloned() {
         return cloned;
     }
 
-    synchronized String urlOf(int lane) {
+    synchronized String urlOf(int lane, HikariDataSource dataSource) {
         cloned = true;
-        return server + clones.computeIfAbsent(lane, this::createClone) + parameters;
+        return server + clones.computeIfAbsent(lane, this::createClone) + parametersOf(dataSource);
     }
 
     private String createClone(int lane) {
