@@ -43,12 +43,13 @@ public final class LaneBrokers {
         if (!Lane.isBound()) {
             return original;
         }
-        List<String> lanes = LANES_BY_ORIGINAL.get(original);
-        if (lanes == null) {
-            lanes = start(original);
-            LANES_BY_ORIGINAL.put(original, lanes);
+        // an address that has already been routed to a lane doesn't need other brokers
+        for (List<String> lanes : LANES_BY_ORIGINAL.values()) {
+            if (lanes.contains(original)) {
+                return lanes.get(Lane.current() - 1);
+            }
         }
-        return lanes.get(Lane.current() - 1);
+        return LANES_BY_ORIGINAL.computeIfAbsent(original, LaneBrokers::start).get(Lane.current() - 1);
     }
 
     /**

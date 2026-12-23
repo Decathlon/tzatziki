@@ -17,6 +17,7 @@ import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.GroupListing;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.junit.jupiter.api.Assertions;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -25,13 +26,13 @@ import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
 import static com.decathlon.tzatziki.utils.Guard.GUARD;
 import static com.decathlon.tzatziki.utils.Patterns.*;
-import static com.decathlon.tzatziki.utils.Unchecked.unchecked;
 
 /**
  * Spring-specific Kafka step definitions.
@@ -157,10 +158,7 @@ public class SpringKafkaSteps {
                         List<String> groupIds = admin.listGroups().all().get().stream().map(GroupListing::groupId).toList();
                         Map<String, KafkaFuture<ConsumerGroupDescription>> groupDescriptions = admin.describeConsumerGroups(groupIds).describedGroups();
                         return groupIds.stream()
-                                .anyMatch(groupId -> unchecked(() -> groupDescriptions.get(groupId).get())
-                                        .members().stream()
-                                        .anyMatch(member -> member.assignment().topicPartitions().stream()
-                                                .anyMatch(topicPartition -> topicPartition.topic().equals(topic))));
+                                .anyMatch(groupId -> isAssigned(groupDescriptions.get(groupId), topic));
                     });
                     checkedTopics.get().add(topic);
                 }
@@ -173,6 +171,21 @@ public class SpringKafkaSteps {
                 SpringKafkaBackend.afterPublishForConsumptionCleanup();
             }
         });
+    }
+
+    @SneakyThrows
+    static boolean isAssigned(KafkaFuture<ConsumerGroupDescription> group, String topic) {
+        try {
+            return group.get().members().stream()
+                    .flatMap(member -> member.assignment().topicPartitions().stream())
+                    .anyMatch(topicPartition -> topicPartition.topic().equals(topic));
+        } catch (ExecutionException e) {
+            // the group has been removed since it was listed
+            if (e.getCause() instanceof GroupIdNotFoundException) {
+                return false;
+            }
+            throw e;
+        }
     }
 
     @When(THAT + GUARD + "the " + VARIABLE_OR_TEMPLATE_PATTERN + " topic was just polled$")

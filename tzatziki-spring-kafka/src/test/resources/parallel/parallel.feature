@@ -27,6 +27,7 @@ Feature: scenarios using the same topics at the same time
       """
     And we have received 2 messages on the topic json-users-input
     And the messages have been received in the lane of this scenario
+    And the address of a broker that is already the one of the lane is left untouched
 
     Examples:
       | name    |

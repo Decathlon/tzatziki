@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.kafka.CountService;
+import com.decathlon.tzatziki.kafka.LaneBrokers;
 import com.decathlon.tzatziki.utils.Lane;
 import io.cucumber.java.After;
 import io.cucumber.java.AfterAll;
@@ -61,5 +62,11 @@ public class ParallelSteps {
         FutureTask<?> task = new FutureTask<>(() -> jsonKafkaTemplate.send(topic, "{}"));
         new Thread(task).start();
         assertThatThrownBy(task::get).hasMessageContaining("belongs to no scenario");
+    }
+
+    @Then("the address of a broker that is already the one of the lane is left untouched")
+    public void the_address_of_a_broker_already_routed_is_left_untouched() {
+        String broker = LaneBrokers.of(SpringKafkaSteps.bootstrapServers());
+        assertThat(LaneBrokers.of(broker)).isEqualTo(broker);
     }
 }

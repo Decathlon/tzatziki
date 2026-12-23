@@ -310,6 +310,8 @@ each lane uses its own broker, and the application listens to all of them.
 - With an embedded broker, or a single external one, embedded brokers are started for the additional lanes.
 - To use your own, provide one per lane, separated by `;`:
   `tzatziki.parallel.kafka.bootstrap-servers=localhost:9092;localhost:9093`
+- Each scenario only sees the messages published since it started, on all the topics.
+- For a consumer or a producer that is not created by Spring Kafka, use `LaneBrokers.of(bootstrapServers)`.
 - Pausing, stopping or seeking a listener applies to all the lanes: tag these scenarios with `@isolated`.
 - Kafka Streams, and `bootstrap.servers` hardcoded in a customizer, are not supported. A bean of type
   `KafkaMessageListenerContainer` only listens to the first lane.
