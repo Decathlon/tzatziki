@@ -115,6 +115,6 @@ public class TestApplicationSteps {
 
     @Then(THAT + "the kafka interceptor success-only mode is disabled$")
     public void kafka_interceptor_success_only_mode_is_disabled() {
-        assertThat(KafkaInterceptor.awaitForSuccessfullOnly).isFalse();
+        assertThat(KafkaInterceptor.isAwaitingForSuccessfulOnly()).isFalse();
     }
 }

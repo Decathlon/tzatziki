@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.kafka.KafkaConfigurationProperties;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.utils.Mapper;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Then;
@@ -22,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class TestPlainKafkaConsumerSteps {
 
-    private static final Map<String, List<Map<String, Object>>> CONSUMED_JSON_MESSAGES = new ConcurrentHashMap<>();
+    private static final LaneLocal<Map<String, List<Map<String, Object>>>> CONSUMED_JSON_MESSAGES = new LaneLocal<>(ConcurrentHashMap::new);
 
     private final ObjectSteps objects;
 
@@ -32,13 +33,13 @@ public class TestPlainKafkaConsumerSteps {
 
     @Before
     public void before() {
-        CONSUMED_JSON_MESSAGES.clear();
+        CONSUMED_JSON_MESSAGES.get().clear();
     }
 
     @When(THAT + "the " + VARIABLE + " group id consumes the " + VARIABLE_OR_TEMPLATE_PATTERN + " topic as json$")
     public void the_group_id_consumes_the_topic_as_json(String groupId, String topicValue) {
         String topic = objects.resolve(topicValue);
-        CONSUMED_JSON_MESSAGES.put(consumptionKey(groupId, topic), consumeAvailableJsonMessages(groupId, topic));
+        CONSUMED_JSON_MESSAGES.get().put(consumptionKey(groupId, topic), consumeAvailableJsonMessages(groupId, topic));
     }
 
     @Then(THAT + "the " + VARIABLE + " group id has consumed (\\d+) json messages from the " + VARIABLE_OR_TEMPLATE_PATTERN + " topic$")
@@ -83,7 +84,7 @@ public class TestPlainKafkaConsumerSteps {
     }
 
     private List<Map<String, Object>> consumedMessages(String groupId, String topic) {
-        return CONSUMED_JSON_MESSAGES.getOrDefault(consumptionKey(groupId, topic), List.of());
+        return CONSUMED_JSON_MESSAGES.get().getOrDefault(consumptionKey(groupId, topic), List.of());
     }
 
     private String consumptionKey(String groupId, String topic) {

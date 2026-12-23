@@ -1,5 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
+import com.decathlon.tzatziki.utils.Lane;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.kafka.*;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
@@ -50,7 +52,8 @@ public class KafkaSteps {
 
     private static final Set<String> topicsToAutoSeek = new LinkedHashSet<>();
 
-    private static volatile KafkaBackend backend;
+    private static volatile KafkaBackend defaultBackend;
+    private static final LaneLocal<KafkaBackend> BACKENDS = new LaneLocal<>(() -> null);
 
     private final ObjectSteps objects;
 
@@ -61,18 +64,24 @@ public class KafkaSteps {
     // ========== Backend management ==========
 
     public static KafkaBackend getBackend() {
-        if (backend == null) {
-            synchronized (KafkaSteps.class) {
-                if (backend == null) {
-                    backend = new PlainKafkaBackend();
-                }
-            }
+        KafkaBackend backend = BACKENDS.get();
+        if (backend != null) {
+            return backend;
         }
-        return backend;
+        synchronized (KafkaSteps.class) {
+            if (defaultBackend == null) {
+                defaultBackend = new PlainKafkaBackend();
+            }
+            return defaultBackend;
+        }
     }
 
     public static void setBackend(KafkaBackend newBackend) {
-        backend = newBackend;
+        if (Lane.isBound()) {
+            BACKENDS.set(newBackend);
+        } else {
+            defaultBackend = newBackend;
+        }
     }
 
     // ========== Static configuration ==========
@@ -93,9 +102,11 @@ public class KafkaSteps {
 
     @AfterAll
     public static void afterAll() {
-        if (backend != null) {
-            backend.cleanup();
-            backend = null;
+        BACKENDS.all().stream().filter(Objects::nonNull).forEach(KafkaBackend::cleanup);
+        BACKENDS.clear();
+        if (defaultBackend != null) {
+            defaultBackend.cleanup();
+            defaultBackend = null;
         }
     }
 
@@ -134,9 +145,7 @@ public class KafkaSteps {
             int maxRetries = 5;
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
-                    Collection<MemberDescription> members = admin.describeConsumerGroups(List.of(groupId))
-                            .describedGroups().get(groupId).get().members();
-                    if (!members.isEmpty()) {
+                    if (!membersOf(groupId, admin).isEmpty()) {
                         removeMembersFromConsumerGroup(groupId, admin);
                     }
                     admin.alterConsumerGroupOffsets(groupId,
@@ -154,6 +163,18 @@ public class KafkaSteps {
                     }
                 }
             }
+        }
+    }
+
+    private static Collection<MemberDescription> membersOf(String groupId, Admin admin) throws Exception {
+        try {
+            return admin.describeConsumerGroups(List.of(groupId)).describedGroups().get(groupId).get().members();
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof GroupIdNotFoundException) {
+                // the group hasn't consumed anything yet, it will be created with the offset
+                return List.of();
+            }
+            throw e;
         }
     }
 

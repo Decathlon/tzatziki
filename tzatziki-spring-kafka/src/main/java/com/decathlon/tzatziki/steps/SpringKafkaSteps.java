@@ -1,5 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
+import com.decathlon.tzatziki.kafka.LaneBrokers;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.kafka.KafkaInterceptor;
 import com.decathlon.tzatziki.kafka.SpringKafkaBackend;
 import com.decathlon.tzatziki.utils.Guard;
@@ -22,6 +24,7 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
@@ -47,8 +50,9 @@ public class SpringKafkaSteps {
     public static final String SCHEMA_REGISTRY_URL = "mock://tzatziki-kafka-steps-scope";
 
     private static final EmbeddedKafkaBroker embeddedKafka = new EmbeddedKafkaKraftBroker(1, 1);
-    private static final Set<String> checkedTopics = new LinkedHashSet<>();
-    private static final Map<String, Semaphore> semaphoreByTopic = new LinkedHashMap<>();
+    private static final Set<String> uncheckedTopics = ConcurrentHashMap.newKeySet();
+    private static final LaneLocal<Set<String>> checkedTopics = new LaneLocal<>(ConcurrentHashMap::newKeySet);
+    private static final LaneLocal<Map<String, Semaphore>> semaphoreByTopic = new LaneLocal<>(ConcurrentHashMap::new);
     private static boolean isStarted;
 
     private final KafkaSteps kafkaSteps;
@@ -86,13 +90,14 @@ public class SpringKafkaSteps {
             isStarted = true;
             if (properties != null) {
                 embeddedKafka.brokerProperties(properties);
+                LaneBrokers.setBrokerProperties(properties);
             }
             embeddedKafka.afterPropertiesSet();
         }
     }
 
     public static String bootstrapServers() {
-        return embeddedKafka.getBrokersAsString();
+        return LaneBrokers.of(embeddedKafka.getBrokersAsString());
     }
 
     public static String schemaRegistryUrl() {
@@ -104,7 +109,7 @@ public class SpringKafkaSteps {
      * "consumed from" step on the given topic.
      */
     public static void doNotWaitForMembersOn(String topic) {
-        checkedTopics.add(topic);
+        uncheckedTopics.add(topic);
     }
 
     /**
@@ -112,24 +117,25 @@ public class SpringKafkaSteps {
      * completed its initial member check for the given topic.
      */
     public static boolean isTopicChecked(String topic) {
-        return checkedTopics.contains(topic);
+        return uncheckedTopics.contains(topic) || checkedTopics.get().contains(topic);
     }
 
     public static void registerSemaphore(String topic, Semaphore semaphore) {
-        semaphoreByTopic.put(topic, semaphore);
+        semaphoreByTopic.get().put(topic, semaphore);
     }
 
     public static boolean hasSemaphore(String topic) {
-        return semaphoreByTopic.containsKey(topic);
+        return semaphoreByTopic.get().containsKey(topic);
     }
 
     public static Semaphore removeSemaphore(String topic) {
-        return semaphoreByTopic.remove(topic);
+        return semaphoreByTopic.get().remove(topic);
     }
 
     // ========== Backend registration ==========
 
-    @Before(order = Integer.MIN_VALUE)
+    // right after the lane has been acquired
+    @Before(order = Integer.MIN_VALUE + 1)
     public void registerBackend() {
         KafkaSteps.setBackend(springKafkaBackend);
     }
@@ -156,7 +162,7 @@ public class SpringKafkaSteps {
                                         .anyMatch(member -> member.assignment().topicPartitions().stream()
                                                 .anyMatch(topicPartition -> topicPartition.topic().equals(topic))));
                     });
-                    doNotWaitForMembersOn(topic);
+                    checkedTopics.get().add(topic);
                 }
             }
             SpringKafkaBackend.beforePublishForConsumption(successfully);

@@ -1,10 +1,13 @@
 package com.decathlon.tzatziki.steps;
 
 import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import com.decathlon.tzatziki.logging.LaneLevelFilter;
 import com.decathlon.tzatziki.logging.ListAppender;
 import com.decathlon.tzatziki.logging.Logging;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
+import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.Mapper;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
@@ -14,12 +17,14 @@ import lombok.extern.slf4j.Slf4j;
 import net.logstash.logback.encoder.LogstashEncoder;
 import org.assertj.core.api.Condition;
 import org.assertj.core.api.ListAssert;
+import org.slf4j.LoggerFactory;
 
 import java.io.OutputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntFunction;
 
 import static com.decathlon.tzatziki.utils.Guard.GUARD;
@@ -38,10 +43,11 @@ public class LoggerSteps {
     private static final String OUTPUT_LEVEL = "(TRACE|DEBUG|INFO|WARN|ERROR)";
     private static Level DEFAULT_LEVEL = Level.ERROR;
     private static String DEFAULT_PATTERN = "%d [%-5level] [%thread] %logger{5} - %message%n";
-    private static final Map<String, Level> DEFAULT_LOGGERS = new LinkedHashMap<>();
+    private static final Map<String, Level> DEFAULT_LOGGERS = new ConcurrentHashMap<>();
     private static boolean shouldReinstall = true;
 
     private static ListAppender listAppender = new ListAppender();
+    private static final LaneLevelFilter LANE_LEVELS = new LaneLevelFilter();
     private final ObjectSteps objects;
     private Level level = DEFAULT_LEVEL;
     private final Map<String, Level> loggers = new LinkedHashMap<>();
@@ -65,7 +71,10 @@ public class LoggerSteps {
     @Before(order = 0)
     public void before() {
         synchronized (LoggerSteps.class) {
-            if (shouldReinstall) {
+            if (Lane.isParallel()) {
+                listAppender.logLines().clear();
+                reinstall(false);
+            } else if (shouldReinstall) {
                 shouldReinstall = false;
                 reinstall(false);
             } else {
@@ -153,6 +162,40 @@ public class LoggerSteps {
     }
 
     private void reinstall(boolean useLogStashEncoder) {
+        if (Lane.isParallel()) {
+            setupCurrentLane(useLogStashEncoder);
+            return;
+        }
+        install();
+        if (useLogStashEncoder) { //overwrite the default encoder initialized in the configurator's setup method
+            listAppender.setEncoder(logstashEncoder());
+        }
+    }
+
+    /**
+     * Installing the appender resets Logback for all the scenarios, so it is only done once and the rest is set per lane.
+     */
+    private void setupCurrentLane(boolean useLogStashEncoder) {
+        synchronized (LoggerSteps.class) {
+            Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+            if (!root.isAttached(listAppender)) {
+                install();
+                root.getLoggerContext().addTurboFilter(LANE_LEVELS);
+            }
+        }
+        Map<String, Level> levels = new LinkedHashMap<>(DEFAULT_LOGGERS);
+        levels.putAll(loggers);
+        LANE_LEVELS.setLevels(this.level, levels);
+        listAppender.setLaneEncoder(useLogStashEncoder ? logstashEncoder() : null);
+    }
+
+    private static LogstashEncoder logstashEncoder() {
+        LogstashEncoder encoder = new LogstashEncoder();
+        encoder.start();
+        return encoder;
+    }
+
+    private void install() {
         listAppender = new ListAppender();
         listAppender.setOutputStream(OutputStream.nullOutputStream());
         Logging.Configurator configurator = Logging.withLogLevel(this.level)
@@ -161,10 +204,5 @@ public class LoggerSteps {
         DEFAULT_LOGGERS.forEach(configurator::withAppenderLevel);
         loggers.forEach(configurator::withAppenderLevel);
         configurator.setup();
-        if (useLogStashEncoder) { //overwrite the default encoder initialized in the configurator's setup method
-            LogstashEncoder encoder = new LogstashEncoder();
-            encoder.start();
-            listAppender.setEncoder(encoder);
-        }
     }
 }

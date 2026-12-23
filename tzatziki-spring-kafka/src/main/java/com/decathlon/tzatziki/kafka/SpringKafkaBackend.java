@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.utils.Methods;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.generic.GenericRecord;
@@ -14,6 +15,7 @@ import org.springframework.kafka.support.SendResult;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
@@ -26,9 +28,9 @@ import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
 @Slf4j
 public class SpringKafkaBackend implements KafkaBackend {
 
-    private static final Map<String, List<Consumer<Object, Object>>> avroJacksonConsumers = new LinkedHashMap<>();
-    private static final Map<String, Consumer<?, GenericRecord>> avroConsumers = new LinkedHashMap<>();
-    private static final Map<String, Consumer<String, String>> jsonConsumers = new LinkedHashMap<>();
+    private static final LaneLocal<Map<String, List<Consumer<Object, Object>>>> avroJacksonConsumers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, Consumer<?, GenericRecord>>> avroConsumers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, Consumer<String, String>>> jsonConsumers = new LaneLocal<>(ConcurrentHashMap::new);
 
     private final KafkaTemplate<GenericRecord, GenericRecord> avroKeyMessageKafkaTemplate;
     private final KafkaTemplate<String, GenericRecord> avroKafkaTemplate;
@@ -91,7 +93,7 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (avroConsumerFactories.isEmpty()) {
             return null;
         }
-        return (Consumer<String, GenericRecord>) avroConsumers.computeIfAbsent(topic,
+        return (Consumer<String, GenericRecord>) avroConsumers.get().computeIfAbsent(topic,
                 t -> avroConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_avro_" + t, ""));
     }
 
@@ -100,7 +102,7 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (jsonConsumerFactories.isEmpty()) {
             return null;
         }
-        return jsonConsumers.computeIfAbsent(topic,
+        return jsonConsumers.get().computeIfAbsent(topic,
                 t -> jsonConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_json_" + t, ""));
     }
 
@@ -116,7 +118,7 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (avroJacksonConsumerFactories == null || avroJacksonConsumerFactories.isEmpty()) {
             return Collections.emptyList();
         }
-        return avroJacksonConsumers.computeIfAbsent(topic, t -> avroJacksonConsumerFactories.stream()
+        return avroJacksonConsumers.get().computeIfAbsent(topic, t -> avroJacksonConsumerFactories.stream()
                 .map(factory -> factory.createConsumer(UUID.randomUUID() + "_avro_jackson_" + t, ""))
                 .toList());
     }
@@ -226,11 +228,11 @@ public class SpringKafkaBackend implements KafkaBackend {
     // ===== "consumed from" lifecycle (Spring-only) =====
 
     public static void beforePublishForConsumption(boolean successfully) {
-        KafkaInterceptor.awaitForSuccessfullOnly = successfully;
+        KafkaInterceptor.awaitForSuccessfulOnly(successfully);
     }
 
     public void afterPublishForConsumption(List<RecordMetadata> results) {
-        results.parallelStream().forEach(metadata -> {
+        results.forEach(metadata -> {
             awaitUntil(() -> KafkaInterceptor.isProcessed(metadata.toString()));
             KafkaInterceptor.removeProcessed(metadata.toString());
         });
@@ -238,7 +240,7 @@ public class SpringKafkaBackend implements KafkaBackend {
     }
 
     public static void afterPublishForConsumptionCleanup() {
-        KafkaInterceptor.awaitForSuccessfullOnly = false;
+        KafkaInterceptor.awaitForSuccessfulOnly(false);
     }
 
     // ===== Private helpers =====

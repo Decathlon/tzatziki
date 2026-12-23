@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.LaneLocal;
 import io.confluent.kafka.serializers.KafkaAvroDeserializer;
 import io.confluent.kafka.serializers.KafkaAvroSerializer;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +18,7 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
@@ -29,12 +31,12 @@ public class PlainKafkaBackend implements KafkaBackend {
     private static final String SCHEMA_REGISTRY_URL = "schema.registry.url";
     private static final String ERROR_CLOSING_PRODUCER = "Error closing producer";
 
-    private static final Map<String, Consumer<String, GenericRecord>> avroConsumers = new LinkedHashMap<>();
-    private static final Map<String, Consumer<String, String>> jsonConsumers = new LinkedHashMap<>();
+    private static final LaneLocal<Map<String, Consumer<String, GenericRecord>>> avroConsumers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, Consumer<String, String>>> jsonConsumers = new LaneLocal<>(ConcurrentHashMap::new);
 
-    private static final Map<String, KafkaProducer<String, GenericRecord>> avroProducers = new LinkedHashMap<>();
-    private static final Map<String, KafkaProducer<GenericRecord, GenericRecord>> avroKeyMessageProducers = new LinkedHashMap<>();
-    private static final Map<String, KafkaProducer<String, String>> jsonProducers = new LinkedHashMap<>();
+    private static final LaneLocal<Map<String, KafkaProducer<String, GenericRecord>>> avroProducers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, KafkaProducer<GenericRecord, GenericRecord>>> avroKeyMessageProducers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, KafkaProducer<String, String>>> jsonProducers = new LaneLocal<>(ConcurrentHashMap::new);
 
     // ===== Producing =====
 
@@ -76,24 +78,25 @@ public class PlainKafkaBackend implements KafkaBackend {
 
     @Override
     public void flushAvroProducer() {
-        avroProducers.values().forEach(KafkaProducer::flush);
+        avroProducers.get().values().forEach(KafkaProducer::flush);
     }
 
     @Override
     public void flushAvroKeyMessageProducer() {
-        avroKeyMessageProducers.values().forEach(KafkaProducer::flush);
+        avroKeyMessageProducers.get().values().forEach(KafkaProducer::flush);
     }
 
     @Override
     public void flushJsonProducer() {
-        jsonProducers.values().forEach(KafkaProducer::flush);
+        jsonProducers.get().values().forEach(KafkaProducer::flush);
     }
 
     // ===== Consuming =====
 
     @Override
-    public synchronized Consumer<String, GenericRecord> getAvroConsumer(String topic) {
-        return avroConsumers.computeIfAbsent(topic, t -> {
+    public Consumer<String, GenericRecord> getAvroConsumer(String topic) {
+        KafkaConfigurationProperties.claimBroker(topic);
+        return avroConsumers.get().computeIfAbsent(topic, t -> {
             Properties defaults = new Properties();
             defaults.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
             defaults.put(ConsumerConfig.GROUP_ID_CONFIG, UUID.randomUUID() + "_avro_" + t);
@@ -108,8 +111,9 @@ public class PlainKafkaBackend implements KafkaBackend {
     }
 
     @Override
-    public synchronized Consumer<String, String> getJsonConsumer(String topic) {
-        return jsonConsumers.computeIfAbsent(topic, t -> {
+    public Consumer<String, String> getJsonConsumer(String topic) {
+        KafkaConfigurationProperties.claimBroker(topic);
+        return jsonConsumers.get().computeIfAbsent(topic, t -> {
             Properties defaults = new Properties();
             defaults.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
             defaults.put(ConsumerConfig.GROUP_ID_CONFIG, UUID.randomUUID() + "_json_" + t);
@@ -172,6 +176,7 @@ public class PlainKafkaBackend implements KafkaBackend {
 
     @Override
     public Map<String, Object> adminProperties() {
+        KafkaConfigurationProperties.claimBroker(null);
         Properties defaults = new Properties();
         defaults.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
         Properties props = KafkaConfigurationProperties.buildProperties(defaults);
@@ -182,8 +187,9 @@ public class PlainKafkaBackend implements KafkaBackend {
 
     // ===== Producer creation (per-topic for topic-specific configuration) =====
 
-    private synchronized KafkaProducer<String, GenericRecord> getAvroProducer(String topic) {
-        return avroProducers.computeIfAbsent(topic, t -> {
+    private KafkaProducer<String, GenericRecord> getAvroProducer(String topic) {
+        KafkaConfigurationProperties.claimBroker(topic);
+        return avroProducers.get().computeIfAbsent(topic, t -> {
             Properties defaults = new Properties();
             defaults.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
             defaults.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
@@ -193,8 +199,9 @@ public class PlainKafkaBackend implements KafkaBackend {
         });
     }
 
-    private synchronized KafkaProducer<GenericRecord, GenericRecord> getAvroKeyMessageProducer(String topic) {
-        return avroKeyMessageProducers.computeIfAbsent(topic, t -> {
+    private KafkaProducer<GenericRecord, GenericRecord> getAvroKeyMessageProducer(String topic) {
+        KafkaConfigurationProperties.claimBroker(topic);
+        return avroKeyMessageProducers.get().computeIfAbsent(topic, t -> {
             Properties defaults = new Properties();
             defaults.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
             defaults.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, KafkaAvroSerializer.class.getName());
@@ -204,8 +211,9 @@ public class PlainKafkaBackend implements KafkaBackend {
         });
     }
 
-    private synchronized KafkaProducer<String, String> getJsonProducer(String topic) {
-        return jsonProducers.computeIfAbsent(topic, t -> {
+    private KafkaProducer<String, String> getJsonProducer(String topic) {
+        KafkaConfigurationProperties.claimBroker(topic);
+        return jsonProducers.get().computeIfAbsent(topic, t -> {
             Properties defaults = new Properties();
             defaults.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KafkaConfigurationProperties.getBootstrapServers());
             defaults.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
@@ -218,29 +226,29 @@ public class PlainKafkaBackend implements KafkaBackend {
 
     @Override
     public void cleanup() {
-        avroProducers.values().forEach(p -> {
+        avroProducers.all().stream().flatMap(clients -> clients.values().stream()).forEach(p -> {
             try {
                 p.close();
             } catch (Exception e) {
                 log.debug(ERROR_CLOSING_PRODUCER, e);
             }
         });
-        avroKeyMessageProducers.values().forEach(p -> {
+        avroKeyMessageProducers.all().stream().flatMap(clients -> clients.values().stream()).forEach(p -> {
             try {
                 p.close();
             } catch (Exception e) {
                 log.debug(ERROR_CLOSING_PRODUCER, e);
             }
         });
-        jsonProducers.values().forEach(p -> {
+        jsonProducers.all().stream().flatMap(clients -> clients.values().stream()).forEach(p -> {
             try {
                 p.close();
             } catch (Exception e) {
                 log.debug(ERROR_CLOSING_PRODUCER, e);
             }
         });
-        avroConsumers.values().forEach(c -> { try { c.close(); } catch (Exception e) { log.debug("Error closing consumer", e); } });
-        jsonConsumers.values().forEach(c -> { try { c.close(); } catch (Exception e) { log.debug("Error closing consumer", e); } });
+        avroConsumers.all().stream().flatMap(clients -> clients.values().stream()).forEach(c -> { try { c.close(); } catch (Exception e) { log.debug("Error closing consumer", e); } });
+        jsonConsumers.all().stream().flatMap(clients -> clients.values().stream()).forEach(c -> { try { c.close(); } catch (Exception e) { log.debug("Error closing consumer", e); } });
         avroProducers.clear();
         avroKeyMessageProducers.clear();
         jsonProducers.clear();

@@ -201,6 +201,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       - "?e .*received user with messageKey \\{\"a_key\": \"a-value\"} on users-with-avro-key-0@0: \\{\"id\": null, \"name\": null}"
       """
 
+  @isolated
   Scenario Template: replaying a topic should only be replaying the messages received in this test
     When this user is consumed from the users topic:
       """yml
@@ -595,6 +596,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       """
     Then the stuffs topic contains 1 stuff
 
+  @isolated
   Scenario: we specify that the messages have to be successfully consumed by the listener (without throwing an expection)
     Given that the message counter will success, error then success
     And these json messages are successfully consumed from the json-users-input topic:
@@ -604,6 +606,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       | 3  | carlo   |
     Then we have received 3 messages on the topic json-users-input
 
+  @isolated
   Scenario: successfully consumed cleanup resets interceptor state after a failure
     Given that the message counter will error then success
     And this avro schema:
@@ -624,6 +627,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
     And that the kafka interceptor success-only mode is disabled
     And within 2000ms we have received 1 message on the topic users
 
+  @isolated
   Scenario: we can actively wait for a topic to be fully consumed
     Given that the message counter will success, error then success
     And these json messages are published on the json-users-input topic:

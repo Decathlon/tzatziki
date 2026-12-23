@@ -33,6 +33,10 @@ public class LaneLocal<T> {
         return values.values().stream().map(AtomicReference::get).toList();
     }
 
+    public void clear() {
+        values.clear();
+    }
+
     private AtomicReference<T> reference() {
         return values.computeIfAbsent(Lane.current(), lane -> new AtomicReference<>(initialValue.get()));
     }

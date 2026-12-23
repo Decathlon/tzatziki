@@ -1,11 +1,14 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.Lane;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * Configuration properties for tzatziki-kafka, read from system properties and/or programmatic customizers.
@@ -40,6 +43,11 @@ public class KafkaConfigurationProperties {
     public static final String SCHEMA_REGISTRY_URL = "tzatziki.kafka.schema-registry-url";
     public static final String CONSUMER_GROUP_ID = "tzatziki.kafka.consumer-group-id";
     public static final String CONSUMER_AUTO_OFFSET_RESET = "tzatziki.kafka.consumer-auto-offset-reset";
+
+    /**
+     * The bootstrap servers of the broker of each {@link Lane}, separated by semicolons.
+     */
+    public static final String LANES_BOOTSTRAP_SERVERS = "tzatziki.parallel.kafka.bootstrap-servers";
 
     // ===== Customizer registry =====
 
@@ -123,8 +131,46 @@ public class KafkaConfigurationProperties {
 
     // ===== Well-known accessors =====
 
+    /**
+     * @return the broker of the current {@link Lane} if there is one per lane, or the shared one
+     */
     public static String getBootstrapServers() {
+        List<String> lanesBootstrapServers = getLanesBootstrapServers();
+        if (Lane.isBound() && !lanesBootstrapServers.isEmpty()) {
+            return lanesBootstrapServers.get(Lane.current() - 1);
+        }
         return System.getProperty(BOOTSTRAP_SERVERS, "localhost:9092");
+    }
+
+    /**
+     * @return the bootstrap servers of each lane, or an empty list when they all share the same broker
+     */
+    public static List<String> getLanesBootstrapServers() {
+        List<String> bootstrapServers = Stream.of(System.getProperty(LANES_BOOTSTRAP_SERVERS, "").split(";"))
+                .map(String::trim)
+                .filter(servers -> !servers.isEmpty())
+                .toList();
+        if (!bootstrapServers.isEmpty() && bootstrapServers.size() < Lane.count()) {
+            throw new IllegalStateException("%s defines %d brokers but there are %d lanes"
+                    .formatted(LANES_BOOTSTRAP_SERVERS, bootstrapServers.size(), Lane.count()));
+        }
+        return bootstrapServers;
+    }
+
+    /**
+     * Has to be called before using a client: unless the topic is on the broker of the current lane, the scenario has to
+     * wait for the other ones using a shared broker to finish.
+     */
+    static void claimBroker(String topic) {
+        if (!Lane.isBound()) {
+            return;
+        }
+        Properties defaults = new Properties();
+        defaults.put("bootstrap.servers", getBootstrapServers());
+        Object bootstrapServers = buildProperties(defaults, topic).get("bootstrap.servers");
+        if (getLanesBootstrapServers().isEmpty() || !getBootstrapServers().equals(bootstrapServers)) {
+            Lane.lockSharedResources();
+        }
     }
 
     public static String getSchemaRegistryUrl() {
