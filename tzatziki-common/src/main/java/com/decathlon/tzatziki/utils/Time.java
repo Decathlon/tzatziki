@@ -8,9 +8,9 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,7 +21,7 @@ import static java.util.Optional.ofNullable;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class Time {
 
-    private static final Map<String, BiFunction<Date, ZoneId, ?>> typeAdapters = new LinkedHashMap<>();
+    private static final Map<String, BiFunction<Date, ZoneId, ?>> typeAdapters = new ConcurrentHashMap<>();
 
     // -> (Natty expression)( zoneId)?( type)?
     // example:
@@ -31,18 +31,18 @@ public class Time {
     private static final int ZONE_ID = 2;
     private static final int TYPE = 3;
 
-    private static Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    private static final LaneLocal<Instant> NOW = new LaneLocal<>(() -> Instant.now().truncatedTo(ChronoUnit.MILLIS));
 
     public static void setToNow() {
         set(Instant.now());
     }
 
     public static void set(Instant now) {
-        Time.now = now.truncatedTo(ChronoUnit.MILLIS);
+        NOW.set(now.truncatedTo(ChronoUnit.MILLIS));
     }
 
     public static Instant now() {
-        return now;
+        return NOW.get();
     }
 
     public static void addCustomTypeAdapter(String type, BiFunction<Date, ZoneId, ?> typeAdapter) {
@@ -61,7 +61,7 @@ public class Time {
             String type = ofNullable(matcher.group(TYPE)).orElse("instant");
 
             Parser parser = new Parser(TimeZone.getTimeZone(zoneId));
-            Date date = parser.parse(nattyExpression, new Date(now.toEpochMilli())).get(0).getDates().get(0);
+            Date date = parser.parse(nattyExpression, new Date(now().toEpochMilli())).get(0).getDates().get(0);
 
             return (T) getTypeAdapter(type).apply(date, zoneId);
         }

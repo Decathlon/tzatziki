@@ -1,0 +1,127 @@
+package com.decathlon.tzatziki.spring.parallel;
+
+import com.decathlon.tzatziki.utils.LaneLocal;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
+
+import java.util.Collection;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/**
+ * Gives each lane its own view of the caches, so that a scenario neither sees nor clears the entries of another one.
+ */
+class LaneCacheManager implements CacheManager {
+
+    private final CacheManager delegate;
+    private final Map<String, Cache> caches = new ConcurrentHashMap<>();
+
+    LaneCacheManager(CacheManager delegate) {
+        this.delegate = delegate;
+    }
+
+    @Override
+    public Cache getCache(String name) {
+        return caches.computeIfAbsent(name, key -> {
+            Cache cache = delegate.getCache(key);
+            return cache == null ? null : new LaneCache(cache);
+        });
+    }
+
+    @Override
+    public Collection<String> getCacheNames() {
+        return delegate.getCacheNames();
+    }
+
+    private record LaneKey(String generation, Object key) {
+    }
+
+    private static class LaneCache implements Cache {
+
+        private final Cache delegate;
+        // clearing the cache for a lane is done by changing the generation of its keys
+        private final LaneLocal<String> generation = new LaneLocal<>(LaneCache::newGeneration);
+
+        private LaneCache(Cache delegate) {
+            this.delegate = delegate;
+        }
+
+        private static String newGeneration() {
+            return UUID.randomUUID().toString();
+        }
+
+        private LaneKey laneKey(Object key) {
+            return new LaneKey(generation.get(), key);
+        }
+
+        @Override
+        public String getName() {
+            return delegate.getName();
+        }
+
+        @Override
+        public Object getNativeCache() {
+            return delegate.getNativeCache();
+        }
+
+        @Override
+        public ValueWrapper get(Object key) {
+            return delegate.get(laneKey(key));
+        }
+
+        @Override
+        public <T> T get(Object key, Class<T> type) {
+            return delegate.get(laneKey(key), type);
+        }
+
+        @Override
+        public <T> T get(Object key, Callable<T> valueLoader) {
+            return delegate.get(laneKey(key), valueLoader);
+        }
+
+        @Override
+        public CompletableFuture<?> retrieve(Object key) {
+            return delegate.retrieve(laneKey(key));
+        }
+
+        @Override
+        public <T> CompletableFuture<T> retrieve(Object key, Supplier<CompletableFuture<T>> valueLoader) {
+            return delegate.retrieve(laneKey(key), valueLoader);
+        }
+
+        @Override
+        public void put(Object key, Object value) {
+            delegate.put(laneKey(key), value);
+        }
+
+        @Override
+        public ValueWrapper putIfAbsent(Object key, Object value) {
+            return delegate.putIfAbsent(laneKey(key), value);
+        }
+
+        @Override
+        public void evict(Object key) {
+            delegate.evict(laneKey(key));
+        }
+
+        @Override
+        public boolean evictIfPresent(Object key) {
+            return delegate.evictIfPresent(laneKey(key));
+        }
+
+        @Override
+        public void clear() {
+            generation.set(newGeneration());
+        }
+
+        @Override
+        public boolean invalidate() {
+            clear();
+            return true;
+        }
+    }
+}

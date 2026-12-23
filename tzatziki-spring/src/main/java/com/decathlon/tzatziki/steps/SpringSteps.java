@@ -64,16 +64,18 @@ public class SpringSteps {
         if (applicationContext != null) {
             we_clear_all_the_caches(always());
 
-            if (copyNamingStrategyFromSpringMapper) {
-                if (Mapper.isJackson3()) {
-                    if (Jackson3NamingStrategyConfigurer.copyFrom(applicationContext)) {
+            synchronized (SpringSteps.class) {
+                if (copyNamingStrategyFromSpringMapper) {
+                    if (Mapper.isJackson3()) {
+                        if (Jackson3NamingStrategyConfigurer.copyFrom(applicationContext)) {
+                            // not thread-safe but it's a test setup static configuration:
+                            copyNamingStrategyFromSpringMapper = false; // NOSONAR
+                        }
+                    } else if (Objects.nonNull(objectMapper)) {
+                        JacksonMapper.with(mapper -> mapper.setPropertyNamingStrategy(objectMapper.getPropertyNamingStrategy()));
                         // not thread-safe but it's a test setup static configuration:
                         copyNamingStrategyFromSpringMapper = false; // NOSONAR
                     }
-                } else if (Objects.nonNull(objectMapper)) {
-                    JacksonMapper.with(mapper -> mapper.setPropertyNamingStrategy(objectMapper.getPropertyNamingStrategy()));
-                    // not thread-safe but it's a test setup static configuration:
-                    copyNamingStrategyFromSpringMapper = false; // NOSONAR
                 }
             }
 

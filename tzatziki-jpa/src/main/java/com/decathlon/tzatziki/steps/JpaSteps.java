@@ -25,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SuppressWarnings("java:S100")
 public class JpaSteps {
 
-    private static JpaBackend backend;
+    private static final LaneLocal<JpaBackend> BACKEND = new LaneLocal<>(() -> null);
 
     static {
         DynamicTransformers.register(Type.class, TypeParser::parse);
@@ -49,15 +49,16 @@ public class JpaSteps {
      * Called by upper layers (e.g., SpringJPASteps @Before hook) or directly in standalone JPA tests.
      */
     public static void registerBackend(JpaBackend jpaBackend) {
-        backend = jpaBackend;
+        BACKEND.set(jpaBackend);
         DatabaseSteps.registerBackend(jpaBackend, jpaBackend.getAllDataSources());
     }
 
     public static JpaBackend getBackend() {
-        return backend;
+        return BACKEND.get();
     }
 
     private static JpaBackend requireBackend() {
+        JpaBackend backend = getBackend();
         if (backend == null) {
             throw new IllegalStateException("No JpaBackend registered. Call JpaSteps.registerBackend(...) first.");
         }

@@ -345,6 +345,20 @@ class take effect immediately and are not overwritten by a hook. Set them before
 Entities are inserted through their Spring Data repository, and read through Spring's shared
 `EntityManager`, which joins the current Spring transaction if any.
 
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+each lane uses its own clone of the database, made after the application has started (and so after your migrations) and
+dropped when it stops.
+
+- Only PostgreSQL with HikariCP is supported, and the user needs the right to create databases.
+- **All the connections to the original database are terminated** to clone it: use a database dedicated to the tests, like
+  one started by Testcontainers.
+- Up to lanes x `maximumPoolSize` connections can be opened.
+- The Hibernate second level and query caches are disabled.
+- Inject the `DataSource` interface, not `HikariDataSource`.
+- Settings made with `ALTER DATABASE ... SET` are not copied to the clones.
+
 ## Handling Bidirectional JPA Relationships
 
 If you are using `tzatziki-spring-jpa` with a bidirectional mapping between two JPA entities, you may encounter issues such as infinite recursion or serialization problems.

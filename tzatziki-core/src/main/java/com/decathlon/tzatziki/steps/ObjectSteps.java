@@ -194,6 +194,17 @@ public class ObjectSteps {
         return Methods.invokeUnchecked(context, method, args);
     });
 
+    // the lane has to be acquired before and released after any other hook
+    @Before(order = Integer.MIN_VALUE, name = "Acquire Tzatziki lane")
+    public void acquireLane() {
+        Lane.acquire();
+    }
+
+    @After(order = Integer.MIN_VALUE, name = "Release Tzatziki lane")
+    public void releaseLane() {
+        Lane.release();
+    }
+
     @Before(order = 1, name = "Initialize Tzatziki scenario context")
     public void before(Scenario scenario) {
         Time.setToNow();

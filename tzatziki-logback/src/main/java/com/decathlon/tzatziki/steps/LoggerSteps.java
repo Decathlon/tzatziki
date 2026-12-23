@@ -64,11 +64,13 @@ public class LoggerSteps {
 
     @Before(order = 0)
     public void before() {
-        if (shouldReinstall) {
-            shouldReinstall = false;
-            reinstall(false);
-        } else {
-            listAppender.logLines().clear();
+        synchronized (LoggerSteps.class) {
+            if (shouldReinstall) {
+                shouldReinstall = false;
+                reinstall(false);
+            } else {
+                listAppender.logLines().clear();
+            }
         }
     }
 

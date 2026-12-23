@@ -166,6 +166,58 @@ static {
 }
 ```
 
+## Running the scenarios in parallel (experimental)
+
+Scenarios can run in parallel on the same Spring application. Each one runs in a *lane*, which has its own mocks, time,
+logs, caches and database, so two scenarios can mock the same url or use the same ids without seeing each other.
+
+It is disabled by default. To enable it, set the number of lanes with a system property of the test JVM:
+
+```xml
+<plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-surefire-plugin</artifactId>
+    <configuration>
+        <systemPropertyVariables>
+            <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+        </systemPropertyVariables>
+    </configuration>
+</plugin>
+```
+
+and enable the parallel execution of Cucumber with the same number of threads:
+
+```java
+@ConfigurationParameter(key = PARALLEL_EXECUTION_ENABLED_PROPERTY_NAME, value = "true")
+@ConfigurationParameter(key = PARALLEL_CONFIG_STRATEGY_PROPERTY_NAME, value = "fixed")
+@ConfigurationParameter(key = PARALLEL_CONFIG_FIXED_PARALLELISM_PROPERTY_NAME, value = "4")
+@ConfigurationParameter(key = PARALLEL_CONFIG_FIXED_MAX_POOL_SIZE_PROPERTY_NAME, value = "4")
+@ConfigurationParameter(key = "cucumber.execution.exclusive-resources.isolated.read-write", value = "org.junit.platform.engine.support.hierarchical.ExclusiveResource.GLOBAL_KEY")
+```
+
+Both are required: enabling only the parallel execution of Cucumber mixes everything up.
+
+With the last parameter, a scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM:
+environment variables and system properties, log levels, `HttpInterceptor.enabled`, `@MockitoBean`, and the static fields
+of your own steps.
+
+The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), the `RestTemplate` and `WebClient` calls
+made by the thread handling them, and the Spring executors (`@Async`). For any other thread, carry it yourself:
+
+```java
+executor.submit(Lane.wrap(() -> doSomething()));
+```
+
+A thread without a lane that calls a mocked url or the database gets an error, rather than the data of another scenario.
+
+Not supported yet:
+- Kafka, MongoDB and OpenSearch: their data is still shared by all the scenarios
+- WebFlux servers, and `WebClient` calls chained on the Reactor threads
+- `@Scheduled` tasks, `@DirtiesContext`, `SpringSteps.clearThreadPoolExecutor` and `spring.main.lazy-initialization=true`
+- injecting a `CacheManager` by its concrete type
+
+See [tzatziki-spring-jpa](../tzatziki-spring-jpa/README.md#running-the-scenarios-in-parallel-experimental) for the database.
+
 ## Steps local to this library
 
 This library doesn't come with a lot of steps, but it will start your Spring automatically 

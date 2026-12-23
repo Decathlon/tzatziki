@@ -39,8 +39,8 @@ public class Guard {
     public static final String GUARD = "(?:(" + GUARD_PATTERN + "(?: " + GUARD_PATTERN + ")*) )?";
     public static final String MULTI_GUARD_CAPTURE = "(?=(" + GUARD_PATTERN + "))";
     public static final Pattern PATTERN = Pattern.compile("([\\S]+) (.+)");
-    private static boolean latestEvaluatedConditionResult = true;
-    private static final List<CompletionStage<Throwable>> asyncSteps = new ArrayList<>();
+    private static final LaneLocal<Boolean> LATEST_EVALUATED_CONDITION_RESULT = new LaneLocal<>(() -> true);
+    private static final LaneLocal<List<CompletionStage<Throwable>>> ASYNC_STEPS = new LaneLocal<>(ArrayList::new);
 
     private Guard next;
 
@@ -99,7 +99,7 @@ public class Guard {
         return new Guard() {
             @Override
             public void in(ObjectSteps objects, Runnable stepToRun) {
-                if (latestEvaluatedConditionResult) {
+                if (Boolean.TRUE.equals(LATEST_EVALUATED_CONDITION_RESULT.get())) {
                     throw new SkipStepException();
                 }
                 super.in(objects, stepToRun);
@@ -132,9 +132,9 @@ public class Guard {
                                     "?" + objects.resolve(matcher.group(2)));
                         }
                     });
-                    latestEvaluatedConditionResult = true;
+                    LATEST_EVALUATED_CONDITION_RESULT.set(true);
                 } catch (AssertionError assertionError) {
-                    latestEvaluatedConditionResult = false;
+                    LATEST_EVALUATED_CONDITION_RESULT.set(false);
                     throw new SkipStepException();
                 }
 
@@ -148,15 +148,11 @@ public class Guard {
             @Override
             public void in(ObjectSteps objects, Runnable stepToRun) {
                 boolean testPassed = false;
-                Duration defaultTimeOut = Asserts.defaultTimeOut;
                 try {
-                    Asserts.defaultTimeOut = Duration.of(200, MILLIS);
-                    super.in(objects, stepToRun);
+                    Asserts.withDefaultTimeOut(Duration.of(200, MILLIS), () -> super.in(objects, stepToRun));
                     testPassed = true;
                 } catch (Throwable e) {
                     // The test failed
-                } finally {
-                    Asserts.defaultTimeOut = defaultTimeOut;
                 }
                 if (testPassed) {
                     fail("This test was expected to fail.");
@@ -169,8 +165,9 @@ public class Guard {
         return new Guard() {
             @Override
             public void in(ObjectSteps objects, Runnable stepToRun) {
+                List<CompletionStage<Throwable>> asyncSteps = ASYNC_STEPS.get();
                 synchronized (asyncSteps) {
-                    asyncSteps.add(runAsync(() -> {
+                    asyncSteps.add(runAsync(Lane.wrap(() -> {
                         try {
                             TimeUnit.MILLISECONDS.sleep(delay);
                             super.in(objects, stepToRun);
@@ -180,7 +177,7 @@ public class Guard {
                         } finally {
                             LoggerFactory.getLogger(Guard.class).debug("ran async step {}", stepToRun);
                         }
-                    }).handle((unused, t) -> ofNullable(t).map(Throwable::getCause).orElse(null)));
+                    })).handle((unused, t) -> ofNullable(t).map(Throwable::getCause).orElse(null)));
                 }
             }
         };
@@ -223,6 +220,7 @@ public class Guard {
 
     public static void awaitAsyncSteps() {
         List<Throwable> throwables;
+        List<CompletionStage<Throwable>> asyncSteps = ASYNC_STEPS.get();
         synchronized (asyncSteps) {
             CompletableFuture<Throwable>[] cfs = asyncSteps.stream()
                     .map(CompletionStage::toCompletableFuture)

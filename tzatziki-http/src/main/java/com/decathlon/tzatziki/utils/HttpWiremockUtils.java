@@ -16,7 +16,6 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static com.decathlon.tzatziki.steps.HttpSteps.MOCKED_PATHS;
 import static java.util.stream.Collectors.toMap;
 
 @SuppressWarnings({
@@ -32,7 +31,7 @@ public class HttpWiremockUtils {
     public static String mocked(String path) {
         Matcher uri = match(path);
         if (uri.group(2) != null) {
-            MOCKED_PATHS.add(uri.group(1) + "://" + uri.group(2));
+            HttpSteps.mockedPaths().add(uri.group(1) + "://" + uri.group(2));
             return remapAsMocked(uri);
         }
         return path;
@@ -53,14 +52,28 @@ public class HttpWiremockUtils {
 
     public static String target(String path) {
         Matcher uri = match(path);
-        if (uri.group(2) != null && MOCKED_PATHS.contains(uri.group(1) + "://" + uri.group(2))) {
+        if (uri.group(2) == null) {
+            return path;
+        }
+        String host = uri.group(1) + "://" + uri.group(2);
+        if (HttpSteps.mockedPaths().contains(host)) {
             return url() + remapAsMocked(uri);
+        }
+        if (Lane.isParallel()) {
+            if (Lane.isBound() && host.equals("http://localhost:" + HttpSteps.localPort)) {
+                // configured once for all the lanes, typically with HttpUtils.url() when the application started
+                return url() + uri.group(3);
+            }
+            if (!Lane.isBound() && HttpSteps.isMockedInAnyLane(host)) {
+                throw new IllegalStateException("%s is mocked but was called from the thread '%s' which belongs to no scenario: the call can't be routed to the right mocks. Propagate the lane with Lane.wrap(...) or tag the scenario as @isolated and run it serially"
+                        .formatted(host, Thread.currentThread().getName()));
+            }
         }
         return path;
     }
 
     public static String url() {
-        return "http://localhost:" + HttpSteps.localPort;
+        return "http://localhost:" + HttpUtils.localPort();
     }
 
     public static Map<String, String> asMap(Collection<HttpHeader> headers) {
