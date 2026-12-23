@@ -3,6 +3,11 @@ package com.decathlon.tzatziki.kafka;
 import com.decathlon.tzatziki.utils.Lane;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
@@ -10,6 +15,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 
@@ -21,6 +28,7 @@ import java.util.stream.StreamSupport;
 public final class LaneBrokers {
 
     private static final Map<String, List<String>> LANES_BY_ORIGINAL = new HashMap<>();
+    private static final Map<String, Consumer<byte[], byte[]>> OFFSET_READERS = new ConcurrentHashMap<>();
     private static Map<String, String> brokerProperties = Map.of();
 
     public static synchronized void setBrokerProperties(Map<String, String> properties) {
@@ -41,6 +49,35 @@ public final class LaneBrokers {
             LANES_BY_ORIGINAL.put(original, lanes);
         }
         return lanes.get(Lane.current() - 1);
+    }
+
+    /**
+     * @return the bootstrap servers of every broker used so far by the current lane
+     */
+    private static synchronized Set<String> ofCurrentLane() {
+        return LANES_BY_ORIGINAL.values().stream().map(lanes -> lanes.get(Lane.current() - 1)).collect(Collectors.toSet());
+    }
+
+    /**
+     * The scenario that used the lane before isn't always the same, so what it left in the topics has to be ignored.
+     */
+    static Map<TopicPartition, Long> endOffsets() {
+        Map<TopicPartition, Long> endOffsets = new HashMap<>();
+        ofCurrentLane().forEach(bootstrapServers -> {
+            Consumer<byte[], byte[]> consumer = OFFSET_READERS.computeIfAbsent(bootstrapServers, LaneBrokers::offsetReader);
+            List<TopicPartition> partitions = consumer.listTopics().values().stream()
+                    .flatMap(List::stream)
+                    .filter(partition -> !partition.topic().startsWith("__"))
+                    .map(partition -> new TopicPartition(partition.topic(), partition.partition()))
+                    .toList();
+            endOffsets.putAll(consumer.endOffsets(partitions));
+        });
+        return endOffsets;
+    }
+
+    private static Consumer<byte[], byte[]> offsetReader(String bootstrapServers) {
+        return new KafkaConsumer<>(Map.of(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers),
+                new ByteArrayDeserializer(), new ByteArrayDeserializer());
     }
 
     private static List<String> start(String original) {

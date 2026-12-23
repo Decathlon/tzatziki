@@ -658,7 +658,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       name: poll-trigger
       """
     Then within 2000ms the json-users-input topic was just polled
-    And we have received 1 message on the topic json-users-input
+    And within 2000ms we have received 1 message on the topic json-users-input
 
   Scenario: we can publish with a templated value in the topic name
     Given that topicId is "123"
@@ -696,7 +696,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       id: 1
       name: bob
       """
-    Then we have received 1 message on the topic users
+    Then within 2000ms we have received 1 message on the topic users
 
   Scenario Template: we can assert that a message has been sent on a template topic (repeatedly)
     Given that topicName is "exposed-users-topic"
@@ -732,7 +732,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       - id: 3
         name: tom
       """
-    Then we have received 3 messages on the topic users
+    Then within 2000ms we have received 3 messages on the topic users
 
     But if the current offset of <group-id> on the topic {{topicName}} is 1
     And if <group-id> == users-group-id-replay => we resume replaying the topic users

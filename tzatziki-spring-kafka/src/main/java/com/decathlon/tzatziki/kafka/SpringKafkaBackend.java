@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.utils.Methods;
 import lombok.extern.slf4j.Slf4j;
@@ -128,6 +129,9 @@ public class SpringKafkaBackend implements KafkaBackend {
     @Override
     public void beforeScenario(Set<String> topicsToAutoSeek) {
         KafkaInterceptor.before();
+        if (Lane.isParallel()) {
+            KafkaInterceptor.offsets().putAll(LaneBrokers.endOffsets());
+        }
         topicsToAutoSeek.forEach(topic -> getAllConsumers(topic).forEach(consumer -> {
             Map<String, List<PartitionInfo>> partitionsByTopic = consumer.listTopics();
             if (partitionsByTopic.containsKey(topic)) {

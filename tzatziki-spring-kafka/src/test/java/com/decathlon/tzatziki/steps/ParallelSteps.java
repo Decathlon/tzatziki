@@ -10,7 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.core.KafkaTemplate;
 
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +49,8 @@ public class ParallelSteps {
 
     @Then("a thread that belongs to no scenario can't send a message on the {word} topic")
     public void a_thread_that_belongs_to_no_scenario_is_rejected(String topic) {
-        assertThatThrownBy(() -> CompletableFuture.supplyAsync(() -> jsonKafkaTemplate.send(topic, "{}")).join())
-                .hasMessageContaining("belongs to no scenario");
+        FutureTask<?> task = new FutureTask<>(() -> jsonKafkaTemplate.send(topic, "{}"));
+        new Thread(task).start();
+        assertThatThrownBy(task::get).hasMessageContaining("belongs to no scenario");
     }
 }

@@ -50,3 +50,23 @@ Feature: scenarios using the same topics at the same time
       name: bob
       """
     Then a thread that belongs to no scenario can't send a message on the json-users-input-2 topic
+
+  Scenario Outline: the messages that <name> left on a topic are ignored by the next scenarios
+    Given the leftovers topic contains 0 json messages
+    When this json message is published on the leftovers topic:
+      """yml
+      id: 1
+      name: <name>
+      """
+
+    Examples:
+      | name    |
+      | bob     |
+      | patrick |
+      | carlo   |
+      | sandy   |
+      | eugene  |
+      | sheldon |
+      | pearl   |
+      | gary    |
+      | karen   |
