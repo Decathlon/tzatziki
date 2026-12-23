@@ -14,6 +14,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.stream.IntStream;
 
 /**
@@ -48,6 +49,7 @@ public final class Lane {
     private static final BlockingQueue<Integer> AVAILABLE = new LinkedBlockingQueue<>(IntStream.rangeClosed(1, COUNT).boxed().toList());
     // fair, so that a scenario waiting to run alone is not overtaken forever by the others
     private static final Semaphore RUNNING = new Semaphore(COUNT, true);
+    private static final AtomicIntegerArray SCENARIOS = new AtomicIntegerArray(COUNT + 1);
     private static final Object SHARED_RESOURCES = new Object();
     private static int sharedResourcesOwner = NONE;
     private static volatile int isolated = NONE;
@@ -126,6 +128,20 @@ public final class Lane {
     }
 
     /**
+     * @return whether this thread has its own lane, as opposed to the one of the isolated scenario currently running
+     */
+    public static boolean isOwnedByThread() {
+        return isEffective(CURRENT.get());
+    }
+
+    /**
+     * @return the number of scenarios started so far in the current lane, which identifies the one being executed
+     */
+    public static int scenario() {
+        return SCENARIOS.get(current());
+    }
+
+    /**
      * Binds the current thread to a free lane, waiting for one if necessary.
      *
      * @param alone waits for all the other scenarios to finish, and prevents new ones from starting until the release
@@ -141,6 +157,7 @@ public final class Lane {
             RUNNING.acquire(alone ? COUNT : 1);
             int lane = AVAILABLE.take();
             started = true;
+            SCENARIOS.incrementAndGet(lane);
             CURRENT.set(new Bound(lane, false));
             if (alone) {
                 isolated = lane;

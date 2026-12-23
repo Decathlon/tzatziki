@@ -110,6 +110,23 @@ Feature: scenarios mocking the same url at the same time
       | mockedGreeter | Han |
       | mockedGreeter | Rey |
 
+  Scenario Outline: the mocks reset by Spring forget the previous scenario of the lane (<attempt>)
+    When we call "/parallel/greeter/resetGreeter/Vader"
+    Then the resetGreeter has greeted "Vader" once
+
+    Examples:
+      | attempt |
+      | 1 |
+      | 2 |
+      | 3 |
+      | 4 |
+      | 5 |
+      | 6 |
+      | 7 |
+      | 8 |
+      | 9 |
+      | 10 |
+
   Scenario Outline: the lane follows the Reactor threads (<name>)
     Given that calling "http://backend/greeting" will return "Hello <name>"
     Then calling "/parallel/reactor" returns "Hello <name>"

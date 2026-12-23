@@ -29,6 +29,7 @@ import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.quartz.QuartzJobBean;
+import org.springframework.test.context.bean.override.mockito.MockReset;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -135,6 +136,12 @@ public class ParallelConfiguration {
     @Bean
     public Greeter mockedGreeter() {
         return Mockito.mock(Greeter.class);
+    }
+
+    // reset by Spring between two scenarios, like the ones declared with @MockitoBean
+    @Bean
+    public Greeter resetGreeter() {
+        return Mockito.mock(Greeter.class, MockReset.before());
     }
 
     @Bean

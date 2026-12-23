@@ -22,7 +22,8 @@ public final class LaneMockHandler<T> implements MockHandler<T> {
 
     private final MockHandler<T> original;
     private final int owner;
-    private final transient Map<Integer, MockHandler<T>> handlers = new ConcurrentHashMap<>();
+    private final transient Map<Integer, ScenarioHandler<T>> handlers = new ConcurrentHashMap<>();
+    private volatile boolean resetByScenario = false;
 
     private LaneMockHandler(MockHandler<T> original) {
         this.original = original;
@@ -44,15 +45,29 @@ public final class LaneMockHandler<T> implements MockHandler<T> {
         return false;
     }
 
+    /**
+     * Spring resets the mocks between two scenarios, when the thread has no lane yet: this can't be done right away, as we don't
+     * know in which lane the next scenario will be executed.
+     */
     private void reset() {
-        handlers.put(Lane.current(), newHandler());
+        if (Lane.isParallel() && !Lane.isOwnedByThread()) {
+            resetByScenario = true;
+        } else {
+            handlers.put(Lane.current(), new ScenarioHandler<>(newHandler(), Lane.scenario()));
+        }
     }
 
     private MockHandler<T> current() {
         if (starting) {
             return original;
         }
-        return handlers.computeIfAbsent(Lane.current(), lane -> lane == owner ? original : copyOfOriginal());
+        int scenario = Lane.scenario();
+        return handlers.compute(Lane.current(), (lane, existing) -> {
+            if (resetByScenario && lane != Lane.NONE && (existing == null || existing.scenario() != scenario)) {
+                return new ScenarioHandler<>(newHandler(), scenario);
+            }
+            return existing != null ? existing : new ScenarioHandler<>(lane == owner ? original : copyOfOriginal(), scenario);
+        }).handler();
     }
 
     private MockHandler<T> copyOfOriginal() {
@@ -86,5 +101,8 @@ public final class LaneMockHandler<T> implements MockHandler<T> {
     @Override
     public InvocationContainer getInvocationContainer() {
         return current().getInvocationContainer();
+    }
+
+    private record ScenarioHandler<T>(MockHandler<T> handler, int scenario) {
     }
 }
