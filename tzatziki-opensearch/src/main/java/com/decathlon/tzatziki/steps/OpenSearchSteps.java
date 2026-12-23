@@ -77,7 +77,7 @@ public class OpenSearchSteps {
                         }));
 
                 var bulk = new BulkRequest.Builder()
-                        .refresh(Refresh.WaitFor);
+                        .refresh(Refresh.True);
 
                 docByIds.forEach((id, doc) ->
                         bulk.operations(op -> op.index(i -> i
