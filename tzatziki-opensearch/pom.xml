@@ -90,6 +90,22 @@
                             </systemPropertyVariables>
                         </configuration>
                     </execution>
+                    <execution>
+                        <!-- in its own JVM, since the number of lanes is set once and for all -->
+                        <id>parallel-index-per-lane-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/OpensearchParallelTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+                                <tzatziki.parallel.opensearch.index-per-lane>true</tzatziki.parallel.opensearch.index-per-lane>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
         </plugins>

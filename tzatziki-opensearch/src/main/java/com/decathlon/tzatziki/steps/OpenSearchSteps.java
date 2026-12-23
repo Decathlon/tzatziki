@@ -29,9 +29,14 @@ import static com.decathlon.tzatziki.utils.Patterns.THAT;
 import static org.opensearch.client.opensearch._types.HealthStatus.Yellow;
 
 @Slf4j
-@SharedResource
+@SharedResource(unless = OpenSearchSteps.INDEX_PER_LANE_PROPERTY)
 @SuppressWarnings("java:S100") // Allow method names with underscores for BDD steps
 public class OpenSearchSteps {
+
+    public static final String INDEX_PER_LANE_PROPERTY = "tzatziki.parallel.opensearch.index-per-lane";
+    private static final boolean INDEX_PER_LANE = Lane.isParallel()
+            && Boolean.parseBoolean(Lane.configuration(INDEX_PER_LANE_PROPERTY, "false"));
+
     private final OpenSearchClient openSearchClient;
     private final ObjectSteps objects;
 
@@ -43,6 +48,15 @@ public class OpenSearchSteps {
         this.openSearchClient = openSearchConfiguration.getOpenSearchClient();
     }
 
+    /**
+     * The application has to use this name as well when {@value #INDEX_PER_LANE_PROPERTY} is true.
+     *
+     * @return the name of the index for the current scenario
+     */
+    public static String indexOf(String index) {
+        return INDEX_PER_LANE ? index + "-lane-" + Lane.current() : index;
+    }
+
     @AfterAll
     public static void afterAll() {
         openSearchConfiguration.close();
@@ -50,12 +64,12 @@ public class OpenSearchSteps {
 
     @After
     public void after() throws IOException {
-        if (!Lane.ownsSharedResources()) {
+        if (!INDEX_PER_LANE && !Lane.ownsSharedResources()) {
             // these are the indexes of another scenario
             return;
         }
         List<String> indicesToDelete = openSearchClient.indices()
-                .get(g -> g.index("*"))
+                .get(g -> g.index(indexOf("*")))
                 .result()
                 .keySet()
                 .stream()
@@ -81,7 +95,7 @@ public class OpenSearchSteps {
 
                 docByIds.forEach((id, doc) ->
                         bulk.operations(op -> op.index(i -> i
-                                .index(index)
+                                .index(indexOf(index))
                                 .id(String.valueOf(id))
                                 .document(doc))));
 
@@ -97,7 +111,7 @@ public class OpenSearchSteps {
         guard.in(objects, () -> {
             try {
                 List<Map<String, Object>> response = openSearchClient
-                        .search(s -> s.index(index), Object.class)
+                        .search(s -> s.index(indexOf(index)), Object.class)
                         .hits().hits().stream()
                         .map(hit -> {
                             @SuppressWarnings("unchecked")
@@ -122,8 +136,8 @@ public class OpenSearchSteps {
         guard.in(objects, () -> {
             try {
                 String response = openSearchClient.indices()
-                        .getMapping(i -> i.index(index))
-                        .get(index)
+                        .getMapping(i -> i.index(indexOf(index)))
+                        .get(indexOf(index))
                         .mappings()
                         .toJsonString();
 
@@ -139,11 +153,11 @@ public class OpenSearchSteps {
         guard.in(objects, () -> {
             try (var resp = openSearchClient.generic().execute(
                     Requests.builder()
-                            .endpoint("/" + index)
+                            .endpoint("/" + indexOf(index))
                             .method("PUT")
                             .json(objects.resolve(content))
                             .build())) {
-                openSearchClient.cluster().health(h -> h.index(index).waitForStatus(Yellow));
+                openSearchClient.cluster().health(h -> h.index(indexOf(index)).waitForStatus(Yellow));
             } catch (IOException | OpenSearchException e) {
                 Assertions.fail(e.getMessage());
             }

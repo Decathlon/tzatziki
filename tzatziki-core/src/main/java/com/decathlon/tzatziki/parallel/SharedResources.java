@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.parallel;
 
 import com.decathlon.tzatziki.utils.Fields;
+import com.decathlon.tzatziki.utils.Lane;
 import io.cucumber.java.Scenario;
 import io.cucumber.plugin.event.PickleStepTestStep;
 import io.cucumber.plugin.event.TestCase;
@@ -43,8 +44,10 @@ public final class SharedResources {
         int method = arguments < 0 ? -1 : location.lastIndexOf('.', arguments);
         return method > 0 && SHARED_CLASSES.computeIfAbsent(location.substring(0, method), className -> {
             try {
-                return Class.forName(className, false, Thread.currentThread().getContextClassLoader())
-                        .isAnnotationPresent(SharedResource.class);
+                SharedResource sharedResource = Class.forName(className, false, Thread.currentThread().getContextClassLoader())
+                        .getAnnotation(SharedResource.class);
+                return sharedResource != null
+                        && (sharedResource.unless().isEmpty() || !Boolean.parseBoolean(Lane.configuration(sharedResource.unless(), "false")));
             } catch (ClassNotFoundException e) {
                 return false;
             }

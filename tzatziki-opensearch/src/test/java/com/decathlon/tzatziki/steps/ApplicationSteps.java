@@ -16,7 +16,7 @@ public class ApplicationSteps {
     public void the_application_creates_the_index(String index) throws IOException {
         OpenSearchConfiguration application = new OpenSearchConfiguration(System.getProperty("opensearch.host"));
         try {
-            application.getOpenSearchClient().indices().create(request -> request.index(index));
+            application.getOpenSearchClient().indices().create(request -> request.index(OpenSearchSteps.indexOf(index)));
         } finally {
             application.close();
         }

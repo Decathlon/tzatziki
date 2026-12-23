@@ -12,4 +12,9 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface SharedResource {
+
+    /**
+     * @return the name of the property which, once set to true, isolates the resource per lane: nothing has to wait anymore
+     */
+    String unless() default "";
 }
