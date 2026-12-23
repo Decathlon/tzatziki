@@ -9,6 +9,7 @@ import io.cucumber.java.Before;
 import io.cucumber.java.en.Then;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.client.RestTemplate;
 
 import javax.sql.DataSource;
 import java.sql.SQLException;
@@ -53,6 +54,18 @@ public class ParallelSteps {
     @Then("no other scenario is running")
     public void no_other_scenario_is_running() {
         assertThat(RUNNING).hasValue(1);
+    }
+
+    @Then("a thread that belongs to no scenario can access the database and gets {string} from {string}")
+    public void a_thread_that_belongs_to_no_scenario_is_accepted(String body, String mockedUrl) throws Exception {
+        String[] results = new String[2];
+        Thread thread = new Thread(() -> {
+            results[0] = new JdbcTemplate(dataSource).queryForObject("select count(*) from users", String.class);
+            results[1] = new RestTemplate().getForObject(HttpUtils.target(mockedUrl), String.class);
+        });
+        thread.start();
+        thread.join();
+        assertThat(results).containsExactly("1", body);
     }
 
     @Then("a thread that belongs to no scenario can access neither the database nor {string}")

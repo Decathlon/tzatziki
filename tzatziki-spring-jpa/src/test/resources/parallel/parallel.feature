@@ -85,3 +85,14 @@ Feature: to execute scenarios in parallel on the same application, even when the
   @isolated
   Scenario: a scenario that can't be isolated is executed alone
     Then no other scenario is running
+
+  @isolated
+  Scenario: every thread belongs to the scenario that is executed alone
+    Given that calling "http://pricing/prices/ball" will return a status OK_200 and:
+      """
+      isolated
+      """
+    And that the users table will contain only:
+      | firstName | lastName |
+      | isolated  | Doe      |
+    Then a thread that belongs to no scenario can access the database and gets "isolated" from "http://pricing/prices/ball"

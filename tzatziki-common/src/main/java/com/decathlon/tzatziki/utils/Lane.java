@@ -4,17 +4,22 @@ import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.awaitility.core.ThrowingRunnable;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.stream.IntStream;
 
 /**
  * A lane is an isolated slot in which a single scenario runs at a time. When scenarios are executed in parallel in the
  * same JVM, everything Tzatziki would otherwise share statically (time, mocks, database...) is resolved per lane.
  * <p>
- * Lanes are opt-in: unless the system property {@value #LANES_PROPERTY} is greater than 1, none is ever bound and
- * everything resolves to a single shared slot.
+ * Lanes are opt-in: unless {@value #LANES_PROPERTY} is greater than 1, none is ever bound and everything resolves to a
+ * single shared slot. It is read from the system properties, then from {@value #CONFIGURATION_FILE}.
  * <p>
  * The lane is bound to the thread of the scenario and has to be explicitly carried to the other threads, see {@link #wrap}.
  */
@@ -22,15 +27,42 @@ import java.util.stream.IntStream;
 public final class Lane {
 
     public static final String LANES_PROPERTY = "tzatziki.parallel.lanes";
+    public static final String CONFIGURATION_FILE = "junit-platform.properties";
     public static final String HEADER = "X-Tzatziki-Lane";
     /**
      * the slot used when running serially, or from a thread that belongs to no scenario
      */
     public static final int NONE = 0;
 
-    private static final int COUNT = Math.max(1, Integer.getInteger(LANES_PROPERTY, 1));
+    private static final int COUNT = readCount();
     private static final ThreadLocal<Integer> CURRENT = new ThreadLocal<>();
     private static final BlockingQueue<Integer> AVAILABLE = new LinkedBlockingQueue<>(IntStream.rangeClosed(1, COUNT).boxed().toList());
+    // fair, so that a scenario waiting to run alone is not overtaken forever by the others
+    private static final Semaphore RUNNING = new Semaphore(COUNT, true);
+    private static final Object SHARED_RESOURCES = new Object();
+    private static int sharedResourcesOwner = NONE;
+    private static volatile int isolated = NONE;
+
+    private static int readCount() {
+        String count = System.getProperty(LANES_PROPERTY);
+        if (count == null) {
+            Properties properties = new Properties();
+            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+            try (InputStream file = (classLoader == null ? Lane.class.getClassLoader() : classLoader).getResourceAsStream(CONFIGURATION_FILE)) {
+                if (file != null) {
+                    properties.load(file);
+                }
+            } catch (IOException e) {
+                throw new UncheckedIOException("couldn't read " + CONFIGURATION_FILE, e);
+            }
+            count = properties.getProperty(LANES_PROPERTY, "1");
+        }
+        try {
+            return Math.max(1, Integer.parseInt(count.trim()));
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("%s should be a number but was: %s".formatted(LANES_PROPERTY, count), e);
+        }
+    }
 
     public static boolean isParallel() {
         return COUNT > 1;
@@ -40,9 +72,12 @@ public final class Lane {
         return COUNT;
     }
 
+    /**
+     * The lane bound to this thread. While an isolated scenario is running, every thread belongs to its lane.
+     */
     public static int current() {
         Integer lane = CURRENT.get();
-        return lane == null ? NONE : lane;
+        return lane == null ? isolated : lane;
     }
 
     public static boolean isBound() {
@@ -51,28 +86,78 @@ public final class Lane {
 
     /**
      * Binds the current thread to a free lane, waiting for one if necessary.
+     *
+     * @param alone waits for all the other scenarios to finish, and prevents new ones from starting until the release
      */
-    public static void acquire() {
+    public static void acquire(boolean alone) {
         if (!isParallel()) {
             return;
         }
-        if (isBound()) {
+        if (CURRENT.get() != null) {
             throw new IllegalStateException("this thread is already running a scenario in lane " + current());
         }
         try {
-            CURRENT.set(AVAILABLE.take());
+            RUNNING.acquire(alone ? COUNT : 1);
+            int lane = AVAILABLE.take();
+            CURRENT.set(lane);
+            if (alone) {
+                isolated = lane;
+            }
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while waiting for a lane", e);
+            throw interrupted(e);
         }
     }
 
     public static void release() {
-        if (isBound()) {
-            int lane = current();
-            CURRENT.remove();
-            AVAILABLE.add(lane);
+        Integer lane = CURRENT.get();
+        if (lane == null) {
+            return;
         }
+        CURRENT.remove();
+        synchronized (SHARED_RESOURCES) {
+            if (sharedResourcesOwner == lane) {
+                sharedResourcesOwner = NONE;
+                SHARED_RESOURCES.notifyAll();
+            }
+        }
+        boolean alone = isolated == lane;
+        isolated = NONE;
+        AVAILABLE.add(lane);
+        RUNNING.release(alone ? COUNT : 1);
+    }
+
+    /**
+     * Reserves for the current scenario, until its end, the resources that can't be isolated per lane. There is a single
+     * lock for all of them, so that two scenarios using several of these resources can't wait for each other.
+     */
+    public static void lockSharedResources() {
+        if (!isBound()) {
+            return;
+        }
+        synchronized (SHARED_RESOURCES) {
+            try {
+                while (sharedResourcesOwner != NONE && sharedResourcesOwner != current()) {
+                    SHARED_RESOURCES.wait();
+                }
+                sharedResourcesOwner = current();
+            } catch (InterruptedException e) {
+                throw interrupted(e);
+            }
+        }
+    }
+
+    /**
+     * @return whether the current scenario can safely alter the resources shared by all the lanes
+     */
+    public static boolean ownsSharedResources() {
+        synchronized (SHARED_RESOURCES) {
+            return !isParallel() || (isBound() && sharedResourcesOwner == current());
+        }
+    }
+
+    private static IllegalStateException interrupted(InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return new IllegalStateException("interrupted while waiting for a lane", e);
     }
 
     /**
