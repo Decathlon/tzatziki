@@ -19,7 +19,7 @@ import org.springframework.data.mongodb.core.index.Index;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -63,8 +63,9 @@ public class ParallelSteps {
 
     @Then("a thread that belongs to no scenario can't access the mongo database")
     public void a_thread_that_belongs_to_no_scenario_is_rejected() {
-        assertThatThrownBy(() -> CompletableFuture.runAsync(() -> template.findAll(User.class)).join())
-                .hasMessageContaining("belongs to no scenario");
+        FutureTask<?> task = new FutureTask<>(() -> template.findAll(User.class));
+        new Thread(task).start();
+        assertThatThrownBy(task::get).hasMessageContaining("belongs to no scenario");
     }
 
     @Then("the lanes start with the documents and the indexes created by the application")
