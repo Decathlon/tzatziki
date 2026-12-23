@@ -26,6 +26,19 @@ Feature: scenarios mocking the same url at the same time
       | Rey |
       | Finn |
 
+  Scenario Outline: a client which is not a bean gets the mock of its own scenario (<client>, <name>)
+    Given that calling "/greeting" will return "Hello <name>"
+    Then calling "/parallel/unmanaged/<client>" returns "Hello <name>"
+
+    Examples:
+      | client | name |
+      | spring | Darth |
+      | spring | Luke |
+      | spring | Leia |
+      | jdk | Darth |
+      | jdk | Luke |
+      | jdk | Leia |
+
   Scenario Outline: the ExecutorService beans carry the lane (<name>)
     Given that calling "http://backend/greeting" will return "Hello <name>"
     Then calling "/parallel/executor-service" returns "Hello <name>"
@@ -38,6 +51,58 @@ Feature: scenarios mocking the same url at the same time
       | Han |
       | Rey |
       | Finn |
+
+  Scenario Outline: the thread pools which are not beans carry the lane (<pool>, <name>)
+    Given that calling "http://backend/greeting" will return "Hello <name>"
+    Then calling "/parallel/private-pool/<pool>" returns "Hello <name>"
+
+    Examples:
+      | pool | name |
+      | fixed | Darth |
+      | fixed | Luke |
+      | fixed | Leia |
+      | fork-join | Darth |
+      | fork-join | Luke |
+      | fork-join | Leia |
+
+  Scenario Outline: the state kept in <store> is the one of the scenario (<name>)
+    When we put on "/parallel/state/<store>":
+      """
+      <name>
+      """
+    Then during 200ms calling "/parallel/state/<store>" returns "<name>"
+
+    Examples:
+      | store | name |
+      | redis | Darth |
+      | redis | Luke |
+      | redis | Leia |
+      | redis | Han |
+      | bean | Darth |
+      | bean | Luke |
+      | bean | Leia |
+      | bean | Han |
+
+  Scenario Outline: the stubs and the invocations of a Mockito bean are the ones of the scenario (<greeter>, <name>)
+    Then calling "/parallel/greeter/stubbedGreeter/Vader" returns "stubbed at startup"
+    Given the <greeter> greets "Vader" with "I am your father, <name>"
+    Then during 200ms calling "/parallel/greeter/<greeter>/Vader" returns "I am your father, <name>"
+    When we call "/parallel/greeter/<greeter>/<name>"
+    Then the <greeter> has greeted "<name>" once
+    When the <greeter> is reset
+    Then the <greeter> has never greeted "<name>"
+    And calling "/parallel/greeter/spiedGreeter/Vader" returns "Hello Vader"
+
+    Examples:
+      | greeter | name |
+      | spiedGreeter | Luke |
+      | spiedGreeter | Leia |
+      | spiedGreeter | Han |
+      | spiedGreeter | Rey |
+      | mockedGreeter | Luke |
+      | mockedGreeter | Leia |
+      | mockedGreeter | Han |
+      | mockedGreeter | Rey |
 
   Scenario Outline: the lane follows the Reactor threads (<name>)
     Given that calling "http://backend/greeting" will return "Hello <name>"

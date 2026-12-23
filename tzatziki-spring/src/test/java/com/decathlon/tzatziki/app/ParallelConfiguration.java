@@ -1,6 +1,8 @@
 package com.decathlon.tzatziki.app;
 
+import com.decathlon.tzatziki.steps.HttpSteps;
 import com.decathlon.tzatziki.utils.HttpUtils;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,18 +11,32 @@ import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.testcontainers.containers.GenericContainer;
 import reactor.core.publisher.Mono;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
 
 /**
  * The parts of the application only needed by SpringParallelTest
@@ -41,11 +57,71 @@ public class ParallelConfiguration {
         return Executors.newFixedThreadPool(2);
     }
 
+    @Bean(initMethod = "start")
+    public GenericContainer<?> valkey() {
+        return new GenericContainer<>("valkey/valkey:8.0.6").withExposedPorts(6379);
+    }
+
+    @Bean
+    public LettuceConnectionFactory redisConnectionFactory(GenericContainer<?> valkey) {
+        return new LettuceConnectionFactory(valkey.getHost(), valkey.getFirstMappedPort());
+    }
+
+    @Bean
+    public StringRedisTemplate stringRedisTemplate(RedisConnectionFactory redisConnectionFactory) {
+        return new StringRedisTemplate(redisConnectionFactory);
+    }
+
+    @Bean
+    public Visitor visitor() {
+        return new Visitor();
+    }
+
+    // what @MockitoSpyBean does, without restarting the application for the other tests
+    @Bean
+    public Greeter spiedGreeter() {
+        return Mockito.spy(new Greeter());
+    }
+
+    @Bean
+    public Greeter mockedGreeter() {
+        return Mockito.mock(Greeter.class);
+    }
+
+    @Bean
+    public Greeter stubbedGreeter() {
+        Greeter greeter = Mockito.mock(Greeter.class);
+        Mockito.when(greeter.greet("Vader")).thenReturn("stubbed at startup");
+        return greeter;
+    }
+
+    public static class Greeter {
+        public String greet(String name) {
+            return "Hello " + name;
+        }
+    }
+
+    public static class Visitor {
+        private String name;
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+    }
+
     @RestController
     @ConditionalOnProperty("tzatziki.parallel.lanes")
     public static class ParallelController {
 
         private static final String BACKEND = "http://backend/greeting";
+        private static final HttpClient JDK_CLIENT = HttpClient.newHttpClient();
+        private static final Map<String, ExecutorService> PRIVATE_POOLS = Map.of(
+                "fixed", Executors.newFixedThreadPool(2),
+                "fork-join", new ForkJoinPool(2));
 
         @Autowired
         private RestClient restClient;
@@ -59,6 +135,12 @@ public class ParallelConfiguration {
         private ExecutorService jdkExecutor;
         @Autowired
         private CacheManager cacheManager;
+        @Autowired
+        private StringRedisTemplate redisTemplate;
+        @Autowired
+        private Visitor visitor;
+        @Autowired
+        private Map<String, Greeter> greeters;
 
         @Autowired
         private WebServerApplicationContext applicationContext;
@@ -73,9 +155,42 @@ public class ParallelConfiguration {
             return restClient.get().uri("/greeting").retrieve().body(String.class);
         }
 
+        // like what a library would do, i.e. Spring Security to fetch the keys of the JWTs
+        @GetMapping("/parallel/unmanaged/{client}")
+        public String unmanagedClient(@PathVariable String client) throws Exception {
+            String url = "http://localhost:" + HttpSteps.localPort + "/greeting";
+            return "jdk".equals(client)
+                    ? JDK_CLIENT.send(HttpRequest.newBuilder(URI.create(url)).build(), HttpResponse.BodyHandlers.ofString()).body()
+                    : new RestTemplate().getForObject(url, String.class);
+        }
+
         @GetMapping("/parallel/executor-service")
         public String executorService() throws Exception {
             return jdkExecutor.submit(() -> restTemplate.getForObject(BACKEND, String.class)).get();
+        }
+
+        @GetMapping("/parallel/private-pool/{pool}")
+        public String privatePool(@PathVariable String pool) {
+            return CompletableFuture.supplyAsync(() -> restTemplate.getForObject(BACKEND, String.class), PRIVATE_POOLS.get(pool)).join();
+        }
+
+        @PutMapping("/parallel/state/{store}")
+        public void write(@PathVariable String store, @RequestBody String name) {
+            if ("redis".equals(store)) {
+                redisTemplate.opsForValue().set("name", name);
+            } else {
+                visitor.setName(name);
+            }
+        }
+
+        @GetMapping("/parallel/state/{store}")
+        public String read(@PathVariable String store) {
+            return "redis".equals(store) ? redisTemplate.opsForValue().get("name") : visitor.getName();
+        }
+
+        @GetMapping("/parallel/greeter/{greeter}/{name}")
+        public String greet(@PathVariable String greeter, @PathVariable String name) {
+            return greeters.get(greeter).greet(name);
         }
 
         @GetMapping("/parallel/reactor")

@@ -3,6 +3,7 @@ package com.decathlon.tzatziki.spring.parallel;
 import com.decathlon.tzatziki.utils.Lane;
 import org.springframework.beans.factory.BeanFactory;
 import org.springframework.beans.factory.BeanFactoryAware;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.cache.CacheManager;
@@ -21,11 +22,13 @@ import java.util.concurrent.Executor;
  * Carries the lane to the threads of the executors and of the schedulers, isolates the caches per lane, and routes the
  * RestClients to the mocks of the lane.
  */
-public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAware {
+public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAware, DisposableBean {
 
     private static final boolean REST_CLIENT = ClassUtils.isPresent("org.springframework.web.client.RestClient", LaneBeanPostProcessor.class.getClassLoader())
             && ClassUtils.isPresent("com.decathlon.tzatziki.steps.HttpSteps", LaneBeanPostProcessor.class.getClassLoader());
 
+    private final LaneRedis redis = ClassUtils.isPresent("org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory", LaneBeanPostProcessor.class.getClassLoader())
+            && ClassUtils.isPresent("io.lettuce.core.RedisClient", LaneBeanPostProcessor.class.getClassLoader()) ? new LaneRedis() : null;
     private ConfigurableListableBeanFactory beanFactory;
 
     @Override
@@ -46,6 +49,9 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
         if (bean instanceof CacheManager cacheManager) {
+            if (redis != null && redis.isRouted() && LaneRedis.isRedisCacheManager(bean)) {
+                return bean;
+            }
             return new LaneCacheManager(cacheManager);
         }
         if (bean instanceof TaskScheduler || (bean instanceof TaskExecutor && !isDecorated(bean))) {
@@ -54,7 +60,15 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
         if (bean instanceof Executor && !isDecorated(bean) && isDeclaredAsAnInterface(beanName)) {
             return LaneCarrier.proxy(bean, false);
         }
-        return REST_CLIENT ? LaneRestClient.routed(bean) : bean;
+        Object result = redis == null ? bean : redis.routed(bean);
+        return REST_CLIENT ? LaneRestClient.routed(result) : result;
+    }
+
+    @Override
+    public void destroy() {
+        if (redis != null) {
+            redis.close();
+        }
     }
 
     private static boolean isDecorated(Object executor) {

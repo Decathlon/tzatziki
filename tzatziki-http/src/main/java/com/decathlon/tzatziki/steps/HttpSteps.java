@@ -97,6 +97,7 @@ public class HttpSteps {
                 laneServer.start();
                 LANE_SERVERS.add(laneServer);
             }
+            LaneProxySelector.install();
         }
     }
 

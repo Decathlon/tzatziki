@@ -7,6 +7,7 @@ import org.awaitility.core.ThrowingRunnable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
@@ -22,7 +23,8 @@ import java.util.stream.IntStream;
  * Lanes are opt-in: unless {@value #LANES_PROPERTY} is greater than 1, none is ever bound and everything resolves to a
  * single shared slot. It is read from the system properties, then from {@value #CONFIGURATION_FILE}.
  * <p>
- * The lane is bound to the thread of the scenario and has to be explicitly carried to the other threads, see {@link #wrap}.
+ * The lane is bound to the thread of the scenario. The virtual threads inherit the one of the thread that created them, but it
+ * has to be explicitly carried to the other threads, see {@link #wrap}.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class Lane {
@@ -36,7 +38,13 @@ public final class Lane {
     public static final int NONE = 0;
 
     private static final int COUNT = readCount();
-    private static final ThreadLocal<Integer> CURRENT = new ThreadLocal<>();
+    private static final Method IS_VIRTUAL = isVirtualMethod();
+    private static final InheritableThreadLocal<Bound> CURRENT = new InheritableThreadLocal<>() {
+        @Override
+        protected Bound childValue(Bound parent) {
+            return isEffective(parent) ? new Bound(parent.lane(), true) : null;
+        }
+    };
     private static final BlockingQueue<Integer> AVAILABLE = new LinkedBlockingQueue<>(IntStream.rangeClosed(1, COUNT).boxed().toList());
     // fair, so that a scenario waiting to run alone is not overtaken forever by the others
     private static final Semaphore RUNNING = new Semaphore(COUNT, true);
@@ -46,24 +54,32 @@ public final class Lane {
     private static volatile boolean started = false;
 
     private static int readCount() {
-        String count = System.getProperty(LANES_PROPERTY);
-        if (count == null) {
-            Properties properties = new Properties();
-            ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
-            try (InputStream file = (classLoader == null ? Lane.class.getClassLoader() : classLoader).getResourceAsStream(CONFIGURATION_FILE)) {
-                if (file != null) {
-                    properties.load(file);
-                }
-            } catch (IOException e) {
-                throw new UncheckedIOException("couldn't read " + CONFIGURATION_FILE, e);
-            }
-            count = properties.getProperty(LANES_PROPERTY, "1");
-        }
+        String count = configuration(LANES_PROPERTY, "1");
         try {
             return Math.max(1, Integer.parseInt(count.trim()));
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("%s should be a number but was: %s".formatted(LANES_PROPERTY, count), e);
         }
+    }
+
+    /**
+     * Reads a property from the system properties, then from {@value #CONFIGURATION_FILE}.
+     */
+    public static String configuration(String property, String defaultValue) {
+        String value = System.getProperty(property);
+        if (value != null) {
+            return value;
+        }
+        Properties properties = new Properties();
+        ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+        try (InputStream file = (classLoader == null ? Lane.class.getClassLoader() : classLoader).getResourceAsStream(CONFIGURATION_FILE)) {
+            if (file != null) {
+                properties.load(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("couldn't read " + CONFIGURATION_FILE, e);
+        }
+        return properties.getProperty(property, defaultValue);
     }
 
     public static boolean isParallel() {
@@ -78,8 +94,31 @@ public final class Lane {
      * The lane bound to this thread. While an isolated scenario is running, every thread belongs to its lane.
      */
     public static int current() {
-        Integer lane = CURRENT.get();
-        return lane == null ? isolated : lane;
+        Bound bound = CURRENT.get();
+        return isEffective(bound) ? bound.lane() : isolated;
+    }
+
+    /**
+     * A platform thread may be pooled, and executing the work of another scenario than the one during which it was created.
+     */
+    private static boolean isEffective(Bound bound) {
+        return bound != null && (!bound.inherited() || isVirtual(Thread.currentThread()));
+    }
+
+    private static boolean isVirtual(Thread thread) {
+        try {
+            return IS_VIRTUAL != null && (boolean) IS_VIRTUAL.invoke(thread);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Method isVirtualMethod() {
+        try {
+            return Thread.class.getMethod("isVirtual");
+        } catch (NoSuchMethodException e) {
+            return null; // before Java 21
+        }
     }
 
     public static boolean isBound() {
@@ -95,14 +134,14 @@ public final class Lane {
         if (!isParallel()) {
             return;
         }
-        if (CURRENT.get() != null) {
+        if (isEffective(CURRENT.get())) {
             throw new IllegalStateException("this thread is already running a scenario in lane " + current());
         }
         try {
             RUNNING.acquire(alone ? COUNT : 1);
             int lane = AVAILABLE.take();
             started = true;
-            CURRENT.set(lane);
+            CURRENT.set(new Bound(lane, false));
             if (alone) {
                 isolated = lane;
             }
@@ -112,10 +151,11 @@ public final class Lane {
     }
 
     public static void release() {
-        Integer lane = CURRENT.get();
-        if (lane == null) {
+        Bound bound = CURRENT.get();
+        if (!isEffective(bound)) {
             return;
         }
+        int lane = bound.lane();
         CURRENT.remove();
         synchronized (SHARED_RESOURCES) {
             if (sharedResourcesOwner == lane) {
@@ -213,16 +253,16 @@ public final class Lane {
         if (lane < NONE || lane > COUNT) {
             throw new IllegalArgumentException("unknown lane: " + lane);
         }
-        Integer previous = CURRENT.get();
-        set(lane);
-        return () -> set(previous == null ? NONE : previous);
+        Bound previous = CURRENT.get();
+        set(lane == NONE ? null : new Bound(lane, false));
+        return () -> set(previous);
     }
 
-    private static void set(int lane) {
-        if (lane == NONE) {
+    private static void set(Bound bound) {
+        if (bound == null) {
             CURRENT.remove();
         } else {
-            CURRENT.set(lane);
+            CURRENT.set(bound);
         }
     }
 
@@ -266,6 +306,9 @@ public final class Lane {
                 runnable.run();
             }
         };
+    }
+
+    private record Bound(int lane, boolean inherited) {
     }
 
     @FunctionalInterface
