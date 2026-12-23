@@ -131,6 +131,10 @@ public class SpringKafkaBackend implements KafkaBackend {
         KafkaInterceptor.before();
         if (Lane.isParallel()) {
             KafkaInterceptor.offsets().putAll(LaneBrokers.endOffsets());
+            // otherwise the first poll would return what the previous scenario of the lane didn't read
+            Stream.of(jsonConsumers.get().values(), avroConsumers.get().values(), avroJacksonConsumers.get().values().stream().flatMap(List::stream).toList())
+                    .flatMap(Collection::stream)
+                    .forEach(Consumer::unsubscribe);
         }
         topicsToAutoSeek.forEach(topic -> getAllConsumers(topic).forEach(consumer -> {
             Map<String, List<PartitionInfo>> partitionsByTopic = consumer.listTopics();

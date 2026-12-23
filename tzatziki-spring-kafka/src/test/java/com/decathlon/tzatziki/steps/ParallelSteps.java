@@ -5,6 +5,7 @@ import com.decathlon.tzatziki.utils.Lane;
 import io.cucumber.java.After;
 import io.cucumber.java.AfterAll;
 import io.cucumber.java.Before;
+import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -45,6 +46,14 @@ public class ParallelSteps {
     @Then("the messages have been received in the lane of this scenario")
     public void the_messages_have_been_received_in_the_lane_of_this_scenario() {
         assertThat(countService.lastLane()).isEqualTo(Lane.current());
+    }
+
+    @Given("{word} leaves more unread messages on the {word} topic than a single poll can return")
+    public void leaves_more_unread_messages_than_a_single_poll_can_return(String name, String topic) {
+        // a fetch returns up to 1MB per partition
+        String message = "{\"id\": 2, \"name\": \"%s\", \"padding\": \"%s\"}".formatted(name, "x".repeat(600_000));
+        jsonKafkaTemplate.send(topic, message).join();
+        jsonKafkaTemplate.send(topic, message).join();
     }
 
     @Then("a thread that belongs to no scenario can't send a message on the {word} topic")

@@ -70,3 +70,28 @@ Feature: scenarios using the same topics at the same time
       | pearl   |
       | gary    |
       | karen   |
+
+  Scenario Outline: the messages that <name> left unread on a topic already checked are ignored by the next scenarios
+    Given this json message is published on the unread topic:
+      """yml
+      id: 1
+      name: <name>
+      """
+    Then the unread topic contains only this json message:
+      """yml
+      id: 1
+      name: <name>
+      """
+    And <name> leaves more unread messages on the unread topic than a single poll can return
+
+    Examples:
+      | name    |
+      | bob     |
+      | patrick |
+      | carlo   |
+      | sandy   |
+      | eugene  |
+      | sheldon |
+      | pearl   |
+      | gary    |
+      | karen   |
