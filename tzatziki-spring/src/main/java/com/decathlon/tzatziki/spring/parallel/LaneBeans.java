@@ -2,6 +2,7 @@ package com.decathlon.tzatziki.spring.parallel;
 
 import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.LaneLocal;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.scope.ScopedProxyUtils;
 import org.springframework.beans.factory.ObjectFactory;
 import org.springframework.beans.factory.config.BeanDefinition;
@@ -24,6 +25,7 @@ import java.util.stream.Stream;
  * Instantiates once per lane the Quartz schedulers and the beans listed in {@value #PROPERTY}, for the ones that keep a
  * state in their fields.
  */
+@Slf4j
 public class LaneBeans implements BeanDefinitionRegistryPostProcessor {
 
     static final String PROPERTY = "tzatziki.parallel.beans";
@@ -45,7 +47,9 @@ public class LaneBeans implements BeanDefinitionRegistryPostProcessor {
                 .distinct()
                 .forEach(name -> {
                     if (!registry.containsBeanDefinition(name)) {
-                        throw new IllegalStateException("there is no bean named '%s', check %s".formatted(name, PROPERTY));
+                        // not a failure, since the property is shared by all the applications started by the tests
+                        log.warn("there is no bean named '{}' in this application, check {}", name, PROPERTY);
+                        return;
                     }
                     BeanDefinition definition = registry.getBeanDefinition(name);
                     BeanDefinitionHolder proxy = ScopedProxyUtils.createScopedProxy(new BeanDefinitionHolder(definition, name), registry, true);

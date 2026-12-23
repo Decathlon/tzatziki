@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.spring.mongodb.parallel;
 
+import com.decathlon.tzatziki.spring.parallel.LaneContextCustomizerFactory;
 import com.decathlon.tzatziki.utils.Lane;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
@@ -18,7 +19,7 @@ public class LaneMongoContextCustomizerFactory implements ContextCustomizerFacto
 
     @Override
     public ContextCustomizer createContextCustomizer(Class<?> testClass, List<ContextConfigurationAttributes> configAttributes) {
-        return Lane.isParallel() ? new LaneMongoContextCustomizer() : null;
+        return LaneContextCustomizerFactory.concerns(testClass) ? new LaneMongoContextCustomizer() : null;
     }
 
     // a record, since the customizers are part of the key used to cache the application context

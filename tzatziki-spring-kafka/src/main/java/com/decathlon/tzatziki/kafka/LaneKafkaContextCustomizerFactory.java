@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.spring.parallel.LaneContextCustomizerFactory;
 import com.decathlon.tzatziki.utils.Lane;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
@@ -19,7 +20,7 @@ public class LaneKafkaContextCustomizerFactory implements ContextCustomizerFacto
 
     @Override
     public ContextCustomizer createContextCustomizer(Class<?> testClass, List<ContextConfigurationAttributes> configAttributes) {
-        return Lane.isParallel() ? new LaneKafkaContextCustomizer() : null;
+        return LaneContextCustomizerFactory.concerns(testClass) ? new LaneKafkaContextCustomizer() : null;
     }
 
     // a record, since the customizers are part of the key used to cache the application context

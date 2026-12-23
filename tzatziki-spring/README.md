@@ -198,6 +198,9 @@ Cucumber is configured for you. With TestNG, also use `@DataProvider(parallel = 
 It needs JUnit 6.1 and Cucumber 8.1 or later: check that your project, or its BOM, doesn't force older versions. More lanes
 isn't always faster: they share the CPU with the containers of your tests, so start with 4 and measure.
 
+Only the application of your scenarios, the one annotated with `@CucumberContextConfiguration`, is concerned: the other Spring
+tests of the project run as before.
+
 ### What can't run in parallel
 
 A scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM: environment variables and system
@@ -217,7 +220,7 @@ A bean that keeps a state in its fields shares it between the lanes. List such b
 tzatziki.parallel.beans=jobsManager,featuresConfiguration
 ```
 
-- An unknown name fails at startup. The name of a `@ConfigurationProperties` is `<prefix>-<fully qualified class name>`.
+- A name unknown to the application is ignored with a warning, since several applications can share the list. The name of a `@ConfigurationProperties` is `<prefix>-<fully qualified class name>`.
 - The injected bean is then a proxy, whose fields are empty: use `AopTestUtils.getTargetObject(bean)` before
   `ReflectionTestUtils.setField(...)` or reading a public field.
 - Each instance keeps its state from one scenario to the next: reset it in a `@Before`, as you would in a serial execution.

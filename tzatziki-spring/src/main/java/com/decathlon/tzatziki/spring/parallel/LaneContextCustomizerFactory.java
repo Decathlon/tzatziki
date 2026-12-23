@@ -2,10 +2,12 @@ package com.decathlon.tzatziki.spring.parallel;
 
 import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.LaneProxySelector;
+import io.cucumber.spring.CucumberContextConfiguration;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.test.context.ContextConfigurationAttributes;
 import org.springframework.test.context.ContextCustomizer;
 import org.springframework.test.context.ContextCustomizerFactory;
@@ -22,7 +24,14 @@ public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
 
     @Override
     public ContextCustomizer createContextCustomizer(Class<?> testClass, List<ContextConfigurationAttributes> configAttributes) {
-        return Lane.isParallel() ? new LaneContextCustomizer() : null;
+        return concerns(testClass) ? new LaneContextCustomizer() : null;
+    }
+
+    /**
+     * The other tests of the project don't run in a lane, so their application has to be left untouched.
+     */
+    public static boolean concerns(Class<?> testClass) {
+        return Lane.isParallel() && AnnotatedElementUtils.hasAnnotation(testClass, CucumberContextConfiguration.class);
     }
 
     // a record, since the customizers are part of the key used to cache the application context

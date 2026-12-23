@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.spring.jpa.parallel;
 
+import com.decathlon.tzatziki.spring.parallel.LaneContextCustomizerFactory;
 import com.decathlon.tzatziki.utils.Lane;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
@@ -18,7 +19,7 @@ public class LaneDatabaseContextCustomizerFactory implements ContextCustomizerFa
 
     @Override
     public ContextCustomizer createContextCustomizer(Class<?> testClass, List<ContextConfigurationAttributes> configAttributes) {
-        return Lane.isParallel() ? new LaneDatabaseContextCustomizer() : null;
+        return LaneContextCustomizerFactory.concerns(testClass) ? new LaneDatabaseContextCustomizer() : null;
     }
 
     // a record, since the customizers are part of the key used to cache the application context

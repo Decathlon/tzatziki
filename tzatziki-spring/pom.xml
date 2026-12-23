@@ -159,6 +159,7 @@
                         <configuration>
                             <excludes>
                                 <exclude>**/SpringParallelTest.java</exclude>
+                                <exclude>**/PlainSpringParallelTest.java</exclude>
                             </excludes>
                         </configuration>
                     </execution>
@@ -171,10 +172,11 @@
                         <configuration>
                             <includes>
                                 <include>**/SpringParallelTest.java</include>
+                                <include>**/PlainSpringParallelTest.java</include>
                             </includes>
                             <systemPropertyVariables>
                                 <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
-                                <tzatziki.parallel.beans>visitor</tzatziki.parallel.beans>
+                                <tzatziki.parallel.beans>visitor,beanOfAnotherApplication</tzatziki.parallel.beans>
                                 <expectedServer>TomcatWebServer</expectedServer>
                             </systemPropertyVariables>
                         </configuration>
