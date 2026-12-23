@@ -302,6 +302,18 @@ you will need to tell the library to seek through nonetheless. To do so, add thi
 KafkaSteps.autoSeekTopics("<name of your topic>", ...);
 ```
 
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+each lane uses its own broker, and the application listens to all of them.
+
+- With an embedded broker, or a single external one, embedded brokers are started for the additional lanes.
+- To use your own, provide one per lane, separated by `;`:
+  `tzatziki.parallel.kafka.bootstrap-servers=localhost:9092;localhost:9093`
+- Pausing, stopping or seeking a listener applies to all the lanes: tag these scenarios with `@isolated`.
+- Kafka Streams, and `bootstrap.servers` hardcoded in a customizer, are not supported. A bean of type
+  `KafkaMessageListenerContainer` only listens to the first lane.
+
 # More examples
 
 For more examples you can have a look at the tests:

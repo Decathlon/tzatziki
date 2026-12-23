@@ -352,6 +352,17 @@ The `KafkaOffsetManager` tracks topic offsets between test scenarios. Before eac
 
 Call `KafkaSteps.autoSeekTopics("topic1", "topic2")` to automatically seek specified topics to end before each test.
 
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+provide one broker per lane, separated by `;`:
+
+```properties
+tzatziki.parallel.kafka.bootstrap-servers=localhost:9092;localhost:9093;localhost:9094;localhost:9095
+```
+
+Without it, or if a topic sets its own `bootstrap.servers`, the scenarios using Kafka run one at a time.
+
 ## Differences from tzatziki-spring-kafka
 
 | Feature | tzatziki-spring-kafka | tzatziki-kafka |

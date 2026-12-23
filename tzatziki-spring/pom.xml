@@ -100,6 +100,11 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-cache</artifactId>
         </dependency>
@@ -114,4 +119,55 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/SpringParallelTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- in its own JVM, since the number of lanes is set once and for all -->
+                        <id>parallel-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/SpringParallelTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+                                <expectedServer>TomcatWebServer</expectedServer>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- the same scenarios with a WebFlux server -->
+                        <id>parallel-webflux-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/SpringParallelTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+                                <spring.main.web-application-type>reactive</spring.main.web-application-type>
+                                <expectedServer>NettyWebServer</expectedServer>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

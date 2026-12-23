@@ -1,17 +1,37 @@
 package com.decathlon.tzatziki.spring.parallel;
 
 import com.decathlon.tzatziki.utils.Lane;
+import org.springframework.beans.factory.BeanFactory;
+import org.springframework.beans.factory.BeanFactoryAware;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.cache.CacheManager;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskDecorator;
+import org.springframework.core.task.TaskExecutor;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.ClassUtils;
+
+import java.lang.reflect.Modifier;
+import java.util.concurrent.Executor;
 
 /**
- * Carries the lane to the threads of the Spring executors, and isolates the caches per lane.
+ * Carries the lane to the threads of the executors and of the schedulers, isolates the caches per lane, and routes the
+ * RestClients to the mocks of the lane.
  */
-public class LaneBeanPostProcessor implements BeanPostProcessor {
+public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAware {
+
+    private static final boolean REST_CLIENT = ClassUtils.isPresent("org.springframework.web.client.RestClient", LaneBeanPostProcessor.class.getClassLoader())
+            && ClassUtils.isPresent("com.decathlon.tzatziki.steps.HttpSteps", LaneBeanPostProcessor.class.getClassLoader());
+
+    private ConfigurableListableBeanFactory beanFactory;
+
+    @Override
+    public void setBeanFactory(BeanFactory beanFactory) {
+        this.beanFactory = (ConfigurableListableBeanFactory) beanFactory;
+    }
 
     @Override
     public Object postProcessBeforeInitialization(Object bean, String beanName) {
@@ -25,7 +45,29 @@ public class LaneBeanPostProcessor implements BeanPostProcessor {
 
     @Override
     public Object postProcessAfterInitialization(Object bean, String beanName) {
-        return bean instanceof CacheManager cacheManager ? new LaneCacheManager(cacheManager) : bean;
+        if (bean instanceof CacheManager cacheManager) {
+            return new LaneCacheManager(cacheManager);
+        }
+        if (bean instanceof TaskScheduler || (bean instanceof TaskExecutor && !isDecorated(bean))) {
+            return LaneCarrier.proxy(bean, !Modifier.isFinal(bean.getClass().getModifiers()));
+        }
+        if (bean instanceof Executor && !isDecorated(bean) && isDeclaredAsAnInterface(beanName)) {
+            return LaneCarrier.proxy(bean, false);
+        }
+        return REST_CLIENT ? LaneRestClient.routed(bean) : bean;
+    }
+
+    private static boolean isDecorated(Object executor) {
+        return executor instanceof ThreadPoolTaskExecutor || executor instanceof SimpleAsyncTaskExecutor;
+    }
+
+    // the classes of the JDK can't be extended by a proxy, so it can't be injected in place of a ThreadPoolExecutor
+    private boolean isDeclaredAsAnInterface(String beanName) {
+        if (!beanFactory.containsBeanDefinition(beanName)) {
+            return false;
+        }
+        Class<?> declaredType = beanFactory.getMergedBeanDefinition(beanName).getResolvableType().resolve();
+        return declaredType != null && declaredType.isInterface();
     }
 
     private static TaskDecorator carryingLane(Object executor, Class<?> type) {

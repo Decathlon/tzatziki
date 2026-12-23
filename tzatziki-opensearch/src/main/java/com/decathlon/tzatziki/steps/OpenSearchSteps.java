@@ -1,8 +1,10 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.config.OpenSearchConfiguration;
+import com.decathlon.tzatziki.parallel.SharedResource;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
+import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.Mapper;
 import io.cucumber.java.After;
 import io.cucumber.java.AfterAll;
@@ -27,6 +29,7 @@ import static com.decathlon.tzatziki.utils.Patterns.THAT;
 import static org.opensearch.client.opensearch._types.HealthStatus.Yellow;
 
 @Slf4j
+@SharedResource
 @SuppressWarnings("java:S100") // Allow method names with underscores for BDD steps
 public class OpenSearchSteps {
     private final OpenSearchClient openSearchClient;
@@ -47,6 +50,10 @@ public class OpenSearchSteps {
 
     @After
     public void after() throws IOException {
+        if (!Lane.ownsSharedResources()) {
+            // these are the indexes of another scenario
+            return;
+        }
         List<String> indicesToDelete = openSearchClient.indices()
                 .get(g -> g.index("*"))
                 .result()

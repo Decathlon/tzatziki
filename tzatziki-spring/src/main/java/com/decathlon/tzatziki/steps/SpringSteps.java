@@ -3,6 +3,7 @@ package com.decathlon.tzatziki.steps;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
 import com.decathlon.tzatziki.utils.JacksonMapper;
+import com.decathlon.tzatziki.utils.Lane;
 import com.decathlon.tzatziki.utils.Mapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.cucumber.java.After;
@@ -82,7 +83,7 @@ public class SpringSteps {
             objects.add("_application", applicationContext);
         }
 
-        if(clearThreadPoolExecutor && taskExecutor != null) {
+        if (canClearThreadPoolExecutor()) {
             taskExecutor.initialize();
         }
 
@@ -127,9 +128,14 @@ public class SpringSteps {
 
     @After(order = 10001)
     public void after() {
-        if(clearThreadPoolExecutor && taskExecutor != null) {
+        if (canClearThreadPoolExecutor()) {
             taskExecutor.shutdown();
         }
+    }
+
+    // the other scenarios running in parallel might be using it
+    private boolean canClearThreadPoolExecutor() {
+        return clearThreadPoolExecutor && taskExecutor != null && Lane.isAlone();
     }
 
     @NotNull

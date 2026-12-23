@@ -129,6 +129,18 @@ McpClientConfiguration.setRoots(List.of(
 ));
 ```
 
+### Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+the scenarios using the MCP steps run one at a time, while the others keep running in parallel. For the tools of a Spring
+application to get the mocks and the data of the scenario, tell it which one is calling:
+
+```java
+HttpClientStreamableHttpTransport.builder("http://localhost:" + serverPort)
+        .httpRequestCustomizer(new LaneRequestCustomizer())
+        .build()
+```
+
 ### Using Testcontainers (Optional)
 
 If you're testing with an MCP server running in a Docker container (as shown in the test examples), you'll need to add the Testcontainers dependency:

@@ -169,9 +169,16 @@ static {
 ## Running the scenarios in parallel (experimental)
 
 Scenarios can run in parallel on the same Spring application. Each one runs in a *lane*, which has its own mocks, time,
-logs, caches and database, so two scenarios can mock the same url or use the same ids without seeing each other.
+logs, caches, database and Kafka broker, so two scenarios can mock the same url or use the same ids without seeing each other.
 
-It is disabled by default. To enable it, set the number of lanes with a system property of the test JVM:
+It is disabled by default. To enable it for the whole project, set the number of lanes in
+`src/test/resources/junit-platform.properties`:
+
+```properties
+tzatziki.parallel.lanes=4
+```
+
+or with a system property of the test JVM, which wins over the file:
 
 ```xml
 <plugin>
@@ -185,24 +192,35 @@ It is disabled by default. To enable it, set the number of lanes with a system p
 </plugin>
 ```
 
-and enable the parallel execution of Cucumber with the same number of threads:
+Set it to `1`, or remove it, to go back to a serial execution. Nothing else is needed with JUnit: the parallel execution of
+Cucumber is configured for you. With TestNG, also use `@DataProvider(parallel = true)`.
 
-```java
-@ConfigurationParameter(key = PARALLEL_EXECUTION_ENABLED_PROPERTY_NAME, value = "true")
-@ConfigurationParameter(key = PARALLEL_CONFIG_STRATEGY_PROPERTY_NAME, value = "fixed")
-@ConfigurationParameter(key = PARALLEL_CONFIG_FIXED_PARALLELISM_PROPERTY_NAME, value = "4")
-@ConfigurationParameter(key = PARALLEL_CONFIG_FIXED_MAX_POOL_SIZE_PROPERTY_NAME, value = "4")
-@ConfigurationParameter(key = "cucumber.execution.exclusive-resources.isolated.read-write", value = "org.junit.platform.engine.support.hierarchical.ExclusiveResource.GLOBAL_KEY")
-```
+### What can't run in parallel
 
-Both are required: enabling only the parallel execution of Cucumber mixes everything up.
+A scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM: environment variables and system
+properties, `HttpInterceptor.enabled`, the stubs of a `@MockitoBean` or `@MockitoSpyBean`, pausing a Kafka listener, and the
+static fields of your own steps.
 
-With the last parameter, a scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM:
-environment variables and system properties, log levels, `HttpInterceptor.enabled`, `@MockitoBean`, and the static fields
-of your own steps.
+If a class of steps uses a resource that can't be split per lane, annotate it with `@SharedResource`: the scenarios using
+its steps run one after the other, while the others keep running in parallel. The OpenSearch and MCP steps work that way. A
+scenario reaching such a resource only through the application, without any of these steps, has to be tagged `@isolated`.
 
-The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), the `RestTemplate` and `WebClient` calls
-made by the thread handling them, and the Spring executors (`@Async`). For any other thread, carry it yourself:
+### What each lane gets
+
+| | |
+|---|---|
+| Mocks | its own, for `RestTemplate` and `WebClient` beans, and for `RestClient` beans configured with the url of the mocks |
+| PostgreSQL | [its own database](../tzatziki-spring-jpa/README.md#running-the-scenarios-in-parallel-experimental) |
+| MongoDB | [its own database](../tzatziki-spring-mongodb/README.md#running-the-scenarios-in-parallel-experimental) |
+| Kafka with Spring | [its own broker](../tzatziki-spring-kafka/README.md#running-the-scenarios-in-parallel-experimental) |
+| Kafka without Spring | [its own broker if you provide them](../tzatziki-kafka/README.md#running-the-scenarios-in-parallel-experimental), otherwise one scenario at a time |
+| OpenSearch, MCP | one scenario at a time |
+
+### Threads
+
+The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), `@Async`, the beans declared as an
+`Executor` or an `ExecutorService`, and the Reactor threads if `io.micrometer:context-propagation` is in the classpath. The
+`@Scheduled` methods are executed once for each running scenario. For any other thread, carry it yourself:
 
 ```java
 executor.submit(Lane.wrap(() -> doSomething()));
@@ -210,13 +228,14 @@ executor.submit(Lane.wrap(() -> doSomething()));
 
 A thread without a lane that calls a mocked url or the database gets an error, rather than the data of another scenario.
 
-Not supported yet:
-- Kafka, MongoDB and OpenSearch: their data is still shared by all the scenarios
-- WebFlux servers, and `WebClient` calls chained on the Reactor threads
-- `@Scheduled` tasks, `@DirtiesContext`, `SpringSteps.clearThreadPoolExecutor` and `spring.main.lazy-initialization=true`
-- injecting a `CacheManager` by its concrete type
+### Limits
 
-See [tzatziki-spring-jpa](../tzatziki-spring-jpa/README.md#running-the-scenarios-in-parallel-experimental) for the database.
+- HTTP clients that are not beans, or not listed above (Feign, the JDK client...), are not sent to the mocks of the lane
+- a `TaskScheduler` that is not a bean, an executor injected by its concrete JDK type, raw threads, and a `subscribe()`
+  called outside a Reactor chain don't carry the lane
+- `SpringSteps.clearThreadPoolExecutor` only applies to the `@isolated` scenarios
+- `@DirtiesContext`, several Spring contexts and `spring.main.lazy-initialization=true` are not supported
+- `CacheManager` can't be injected by its concrete type
 
 ## Steps local to this library
 

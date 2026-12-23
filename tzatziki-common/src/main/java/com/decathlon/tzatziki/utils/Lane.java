@@ -7,6 +7,7 @@ import org.awaitility.core.ThrowingRunnable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -42,6 +43,7 @@ public final class Lane {
     private static final Object SHARED_RESOURCES = new Object();
     private static int sharedResourcesOwner = NONE;
     private static volatile int isolated = NONE;
+    private static volatile boolean started = false;
 
     private static int readCount() {
         String count = System.getProperty(LANES_PROPERTY);
@@ -99,6 +101,7 @@ public final class Lane {
         try {
             RUNNING.acquire(alone ? COUNT : 1);
             int lane = AVAILABLE.take();
+            started = true;
             CURRENT.set(lane);
             if (alone) {
                 isolated = lane;
@@ -150,9 +153,52 @@ public final class Lane {
      * @return whether the current scenario can safely alter the resources shared by all the lanes
      */
     public static boolean ownsSharedResources() {
+        return isAlone() || (isBound() && sharedResourcesOwner() == current());
+    }
+
+    /**
+     * @return the lane of the scenario that reserved the shared resources, {@link #NONE} if there isn't any
+     */
+    public static int sharedResourcesOwner() {
         synchronized (SHARED_RESOURCES) {
-            return !isParallel() || (isBound() && sharedResourcesOwner == current());
+            return sharedResourcesOwner;
         }
+    }
+
+    /**
+     * @return whether no other scenario can be running at the same time as the current one
+     */
+    public static boolean isAlone() {
+        return !isParallel() || (isBound() && isolated == current());
+    }
+
+    /**
+     * For the work done periodically by the application, which concerns every scenario: runs it once for each of the lanes
+     * in which a scenario is running. It is run without any lane while the application is starting.
+     */
+    public static Runnable forEachRunning(Runnable runnable) {
+        return () -> {
+            if (!started) {
+                runnable.run();
+                return;
+            }
+            List<Integer> running = IntStream.rangeClosed(1, COUNT).filter(lane -> !AVAILABLE.contains(lane)).boxed().toList();
+            RuntimeException failure = null;
+            for (int lane : running) {
+                try (Binding ignored = bind(lane)) {
+                    runnable.run();
+                } catch (RuntimeException e) {
+                    if (failure == null) {
+                        failure = e;
+                    } else {
+                        failure.addSuppressed(e);
+                    }
+                }
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        };
     }
 
     private static IllegalStateException interrupted(InterruptedException e) {

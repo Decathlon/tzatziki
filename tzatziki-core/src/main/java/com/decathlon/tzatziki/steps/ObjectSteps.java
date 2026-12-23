@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.steps;
 
+import com.decathlon.tzatziki.parallel.SharedResources;
 import com.decathlon.tzatziki.utils.*;
 import com.github.jknack.handlebars.Handlebars;
 import com.github.jknack.handlebars.Helper;
@@ -203,6 +204,9 @@ public class ObjectSteps {
     @Before(order = Integer.MIN_VALUE, name = "Acquire Tzatziki lane")
     public void acquireLane(Scenario scenario) {
         Lane.acquire(scenario.getSourceTagNames().contains(ISOLATED_TAG));
+        if (Lane.isParallel() && SharedResources.areUsedBy(scenario)) {
+            Lane.lockSharedResources();
+        }
     }
 
     @After(order = Integer.MIN_VALUE, name = "Release Tzatziki lane")

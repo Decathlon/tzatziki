@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.spring.parallel;
 
 import com.decathlon.tzatziki.utils.Lane;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -15,6 +16,7 @@ import java.util.List;
 /**
  * Makes the application aware of the {@link Lane}s when the scenarios are executed in parallel, does nothing otherwise.
  */
+@Slf4j
 public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
 
     @Override
@@ -31,6 +33,16 @@ public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
             registry.registerBeanDefinition("tzatzikiLaneBeanPostProcessor", new RootBeanDefinition(LaneBeanPostProcessor.class));
             if (ClassUtils.isPresent("jakarta.servlet.Filter", context.getClassLoader())) {
                 registry.registerBeanDefinition("tzatzikiLaneFilter", new RootBeanDefinition(LaneFilter.class));
+            }
+            if (ClassUtils.isPresent("reactor.core.publisher.Hooks", context.getClassLoader())) {
+                if (ClassUtils.isPresent("org.springframework.web.server.WebFilter", context.getClassLoader())) {
+                    registry.registerBeanDefinition("tzatzikiLaneWebFilter", new RootBeanDefinition(LaneWebFilter.class));
+                }
+                if (ClassUtils.isPresent("io.micrometer.context.ContextRegistry", context.getClassLoader())) {
+                    LaneThreadLocalAccessor.register();
+                } else {
+                    log.warn("add io.micrometer:context-propagation to the test classpath if your scenarios running in parallel use mocks or data from the Reactor threads");
+                }
             }
         }
     }
