@@ -195,44 +195,72 @@ or with a system property of the test JVM, which wins over the file:
 Set it to `1`, or remove it, to go back to a serial execution. Nothing else is needed with JUnit: the parallel execution of
 Cucumber is configured for you. With TestNG, also use `@DataProvider(parallel = true)`.
 
+It needs JUnit 6.1 and Cucumber 8.1 or later: check that your project, or its BOM, doesn't force older versions. More lanes
+isn't always faster: they share the CPU with the containers of your tests, so start with 4 and measure.
+
 ### What can't run in parallel
 
 A scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM: environment variables and system
-properties, `HttpInterceptor.enabled`, the stubs of a `@MockitoBean` or `@MockitoSpyBean`, pausing a Kafka listener, and the
-static fields of your own steps.
+properties, `HttpInterceptor.enabled`, pausing a Kafka listener, and the static fields of your own steps (or hold them in a
+`LaneLocal`). Metrics are also shared: a scenario that checks the absolute value of a counter has to reset it as well.
 
 If a class of steps uses a resource that can't be split per lane, annotate it with `@SharedResource`: the scenarios using
-its steps run one after the other, while the others keep running in parallel. The OpenSearch and MCP steps work that way. A
-scenario reaching such a resource only through the application, without any of these steps, has to be tagged `@isolated`.
+its steps run one after the other, while the others keep running in parallel. The MCP steps, and by default the OpenSearch
+ones, work that way. A scenario reaching such a resource only through the application, without any of these steps, has to be
+tagged `@isolated`.
+
+### Beans with a state
+
+A bean that keeps a state in its fields shares it between the lanes. List such beans to get one instance per lane:
+
+```properties
+tzatziki.parallel.beans=jobsManager,featuresConfiguration
+```
+
+- An unknown name fails at startup. The name of a `@ConfigurationProperties` is `<prefix>-<fully qualified class name>`.
+- The injected bean is then a proxy, whose fields are empty: use `AopTestUtils.getTargetObject(bean)` before
+  `ReflectionTestUtils.setField(...)` or reading a public field.
+- Each instance keeps its state from one scenario to the next: reset it in a `@Before`, as you would in a serial execution.
+- Don't list a bean with `@Scheduled` methods. The `destroyMethod` of the instances is not called.
 
 ### What each lane gets
 
 | | |
 |---|---|
-| Mocks | its own, for `RestTemplate` and `WebClient` beans, and for `RestClient` beans configured with the url of the mocks |
+| HTTP mocks | its own |
+| `@MockitoBean`, `@MockitoSpyBean` | its own stubs and invocations; the state of the object behind a spy is still shared |
+| Quartz | its own scheduler, for the ones created by a `SchedulerFactoryBean` |
+| Redis | its own database, with a standalone server and Lettuce; Redis has 16 by default, which allows 15 lanes |
 | PostgreSQL | [its own database](../tzatziki-spring-jpa/README.md#running-the-scenarios-in-parallel-experimental) |
 | MongoDB | [its own database](../tzatziki-spring-mongodb/README.md#running-the-scenarios-in-parallel-experimental) |
 | Kafka with Spring | [its own broker](../tzatziki-spring-kafka/README.md#running-the-scenarios-in-parallel-experimental) |
 | Kafka without Spring | [its own broker if you provide them](../tzatziki-kafka/README.md#running-the-scenarios-in-parallel-experimental), otherwise one scenario at a time |
-| OpenSearch, MCP | one scenario at a time |
+| OpenSearch | one scenario at a time, or [its own indexes](../tzatziki-opensearch/README.md#running-the-scenarios-in-parallel-experimental) |
+| MCP | one scenario at a time |
 
 ### Threads
 
-The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), `@Async`, the beans declared as an
-`Executor` or an `ExecutorService`, and the Reactor threads if `io.micrometer:context-propagation` is in the classpath. The
-`@Scheduled` methods are executed once for each running scenario. For any other thread, carry it yourself:
+The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), `@Async`, `CompletableFuture`, the tasks
+submitted to a thread pool, the virtual threads and the Reactor threads. The `@Scheduled` methods are executed once for each
+running scenario. For any other thread, carry it yourself:
 
 ```java
 executor.submit(Lane.wrap(() -> doSomething()));
 ```
 
-A thread without a lane that calls a mocked url or the database gets an error, rather than the data of another scenario.
+A thread without a lane that calls a mocked url or the database gets an error, rather than the data of another scenario. It
+is accepted during an `@isolated` scenario, as there is no other one running.
 
 ### Limits
 
-- HTTP clients that are not beans, or not listed above (Feign, the JDK client...), are not sent to the mocks of the lane
-- a `TaskScheduler` that is not a bean, an executor injected by its concrete JDK type, raw threads, and a `subscribe()`
-  called outside a Reactor chain don't carry the lane
+- The calls to the mocks are supported from Spring clients, Apache HttpClient 4 and 5, OkHttp, the JDK client and
+  `HttpURLConnection`, and need `byte-buddy-agent`, which comes with Mockito. Reactor Netty is only supported through Spring
+- `new Thread(...)`, `parallelStream()`, `ScheduledThreadPoolExecutor.execute(...)`, the pools with a `PriorityBlockingQueue`
+  and `com.sun.net.httpserver.HttpServer` don't carry the lane
+- the `@Scheduled` methods and the listeners of a Spring context that your steps create themselves don't carry the lane:
+  decorate their executors with `Lane::wrap`
+- the default log level of the scenarios (`ERROR`) also applies to the appenders of your own steps: raise it with
+  `LoggerSteps.setDefaultLevel(...)` if you read them
 - `SpringSteps.clearThreadPoolExecutor` only applies to the `@isolated` scenarios
 - `@DirtiesContext`, several Spring contexts and `spring.main.lazy-initialization=true` are not supported
 - `CacheManager` can't be injected by its concrete type

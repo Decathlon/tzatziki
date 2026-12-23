@@ -23,6 +23,8 @@ public class LaneLauncherSessionListener implements LauncherSessionListener {
         if (!Lane.isParallel()) {
             return;
         }
+        require("org.junit.platform.engine.support.hierarchical.ParallelHierarchicalTestExecutorServiceFactory", "JUnit 6.1");
+        require("io.cucumber.core.plugin.JsonInstance", "Cucumber 8.1");
         Properties configured = configurationFile();
         if (isConfigured(PARALLEL_CONFIG_STRATEGY_PROPERTY_NAME, configured)) {
             setDefault(PARALLEL_EXECUTION_ENABLED_PROPERTY_NAME, "true", configured);
@@ -34,6 +36,16 @@ public class LaneLauncherSessionListener implements LauncherSessionListener {
                 PARALLEL_CONFIG_STRATEGY_PROPERTY_NAME, "fixed",
                 PARALLEL_CONFIG_FIXED_PARALLELISM_PROPERTY_NAME, String.valueOf(Lane.count())
         ).forEach((property, value) -> setDefault(property, value, configured));
+    }
+
+    // a project often forces older versions than the ones of Tzatziki, through the BOM of Spring Boot for instance
+    static void require(String className, String version) {
+        try {
+            Class.forName(className, false, LaneLauncherSessionListener.class.getClassLoader());
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("tzatziki.parallel.lanes needs %s or later, but your project uses an older version: upgrade it, or remove the property to run the scenarios one by one"
+                    .formatted(version), e);
+        }
     }
 
     private static void setDefault(String property, String value, Properties configured) {
