@@ -19,6 +19,7 @@ import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.junit.jupiter.api.Assertions;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
@@ -68,7 +69,8 @@ public class SpringKafkaSteps {
             @Nullable KafkaTemplate<String, String> jsonKafkaTemplate,
             Optional<List<ConsumerFactory<Object, Object>>> avroJacksonConsumerFactories,
             Optional<List<ConsumerFactory<String, GenericRecord>>> avroConsumerFactories,
-            Optional<List<ConsumerFactory<String, String>>> jsonConsumerFactories) {
+            Optional<List<ConsumerFactory<String, String>>> jsonConsumerFactories,
+            @Nullable KafkaListenerEndpointRegistry listeners) {
         this.kafkaSteps = kafkaSteps;
         this.objects = objects;
         this.springKafkaBackend = new SpringKafkaBackend(
@@ -77,22 +79,27 @@ public class SpringKafkaSteps {
                 jsonKafkaTemplate,
                 avroJacksonConsumerFactories.orElse(new ArrayList<>()),
                 avroConsumerFactories.orElse(new ArrayList<>()),
-                jsonConsumerFactories.orElse(new ArrayList<>()));
+                jsonConsumerFactories.orElse(new ArrayList<>()),
+                listeners);
     }
 
     // ========== Embedded Kafka lifecycle ==========
 
     public static synchronized void start() {
-        start(null);
+        start(Map.of());
     }
 
     public static synchronized void start(Map<String, String> properties) {
         if (!isStarted) {
             isStarted = true;
+            Map<String, String> brokerProperties = new HashMap<>();
+            // lets the listeners of a group join it together, otherwise each of them has to wait for the next heartbeat of the others
+            brokerProperties.put("group.initial.rebalance.delay.ms", "100");
             if (properties != null) {
-                embeddedKafka.brokerProperties(properties);
-                LaneBrokers.setBrokerProperties(properties);
+                brokerProperties.putAll(properties);
             }
+            embeddedKafka.brokerProperties(brokerProperties);
+            LaneBrokers.setBrokerProperties(brokerProperties);
             embeddedKafka.afterPropertiesSet();
         }
     }

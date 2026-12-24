@@ -11,13 +11,17 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.support.SendResult;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
@@ -40,6 +44,7 @@ public class SpringKafkaBackend implements KafkaBackend {
     private final List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories;
     private final List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories;
     private final List<ConsumerFactory<String, String>> jsonConsumerFactories;
+    private final KafkaListenerEndpointRegistry listeners;
 
     public SpringKafkaBackend(
             KafkaTemplate<GenericRecord, GenericRecord> avroKeyMessageKafkaTemplate,
@@ -47,13 +52,15 @@ public class SpringKafkaBackend implements KafkaBackend {
             KafkaTemplate<String, String> jsonKafkaTemplate,
             List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories,
             List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories,
-            List<ConsumerFactory<String, String>> jsonConsumerFactories) {
+            List<ConsumerFactory<String, String>> jsonConsumerFactories,
+            KafkaListenerEndpointRegistry listeners) {
         this.avroKeyMessageKafkaTemplate = avroKeyMessageKafkaTemplate;
         this.avroKafkaTemplate = avroKafkaTemplate;
         this.jsonKafkaTemplate = jsonKafkaTemplate;
         this.avroJacksonConsumerFactories = avroJacksonConsumerFactories;
         this.avroConsumerFactories = avroConsumerFactories;
         this.jsonConsumerFactories = jsonConsumerFactories;
+        this.listeners = listeners;
     }
 
     // ===== Producing =====
@@ -218,6 +225,35 @@ public class SpringKafkaBackend implements KafkaBackend {
     @Override
     public void enableOffsetManagement() {
         KafkaInterceptor.enable();
+    }
+
+    @Override
+    public Runnable stopConsumersOf(String groupId) {
+        if (listeners == null) {
+            return KafkaBackend.super.stopConsumersOf(groupId);
+        }
+        List<? extends MessageListenerContainer> stopped = listeners.getAllListenerContainers().stream()
+                .filter(container -> groupId.equals(container.getGroupId()))
+                .flatMap(SpringKafkaBackend::consumersOf)
+                .filter(MessageListenerContainer::isRunning)
+                .toList();
+        CompletableFuture.allOf(stopped.stream()
+                .map(container -> CompletableFuture.runAsync(container::stop))
+                .toArray(CompletableFuture[]::new)).join();
+        return () -> stopped.forEach(MessageListenerContainer::start);
+    }
+
+    /**
+     * The other lanes are still using their own consumers of the same container.
+     */
+    private static Stream<? extends MessageListenerContainer> consumersOf(MessageListenerContainer container) {
+        if (container instanceof ConcurrentMessageListenerContainer<?, ?> concurrentContainer) {
+            List<? extends MessageListenerContainer> consumers = concurrentContainer.getContainers();
+            return IntStream.range(0, consumers.size())
+                    .filter(index -> !Lane.isParallel() || LaneConsumers.laneOfChildContainer(index) == Lane.current())
+                    .mapToObj(consumers::get);
+        }
+        return Stream.of(container);
     }
 
     // ===== Admin =====

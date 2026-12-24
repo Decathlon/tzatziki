@@ -41,7 +41,11 @@ class LaneConsumers {
      */
     private static int laneOfChildContainer(Object clientIdSuffix) {
         Matcher matcher = CHILD_CONTAINER.matcher(String.valueOf(clientIdSuffix));
-        return matcher.matches() ? Integer.parseInt(matcher.group(1)) % Lane.count() + 1 : 1;
+        return matcher.matches() ? laneOfChildContainer(Integer.parseInt(matcher.group(1))) : 1;
+    }
+
+    static int laneOfChildContainer(int index) {
+        return index % Lane.count() + 1;
     }
 
     private static boolean isCalledByListenerContainer() {

@@ -257,6 +257,19 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       | users-group-id        |
       | users-group-id-replay |
 
+  Scenario: the listeners of a group leave it while its offsets are altered
+    When these json messages are consumed from the json-users-input topic:
+      """yml
+      - id: 1
+        name: bob
+      """
+    Then the group users-group-id has no member until its listeners are restarted
+    And these json messages are consumed from the json-users-input topic:
+      """yml
+      - id: 2
+        name: lisa
+      """
+
   Scenario: we can use an avro schema having nested records
     Given this avro schema:
       """yml
