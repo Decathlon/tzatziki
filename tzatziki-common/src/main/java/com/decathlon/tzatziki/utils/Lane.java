@@ -10,11 +10,18 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
 import java.util.stream.IntStream;
 
 /**
@@ -144,7 +151,9 @@ public final class Lane {
     /**
      * Binds the current thread to a free lane, waiting for one if necessary.
      *
-     * @param alone waits for all the other scenarios to finish, and prevents new ones from starting until the release
+     * @param alone waits for all the other scenarios to finish, and prevents new ones from starting until the release. In a
+     *              {@link ForkJoinPool}, which replaces the threads that are waiting, the others can still start in the meantime:
+     *              holding them back would leave most of the lanes empty until the longest of the running scenarios ends
      */
     public static void acquire(boolean alone) {
         if (!isParallel()) {
@@ -154,7 +163,11 @@ public final class Lane {
             throw new IllegalStateException("this thread is already running a scenario in lane " + current());
         }
         try {
-            RUNNING.acquire(alone ? COUNT : 1);
+            if (alone && ForkJoinTask.inForkJoinPool()) {
+                ForkJoinPool.managedBlock(new UntilIdle());
+            } else {
+                RUNNING.acquire(alone ? COUNT : 1);
+            }
             int lane = AVAILABLE.take();
             started = true;
             SCENARIOS.incrementAndGet(lane);
@@ -184,6 +197,32 @@ public final class Lane {
         isolated = NONE;
         AVAILABLE.add(lane);
         RUNNING.release(alone ? COUNT : 1);
+        synchronized (RUNNING) {
+            RUNNING.notifyAll();
+        }
+    }
+
+    /**
+     * Reserves all the lanes as soon as none of them is used, without queueing for them.
+     */
+    private static class UntilIdle implements ForkJoinPool.ManagedBlocker {
+        private boolean acquired = false;
+
+        @Override
+        public boolean block() throws InterruptedException {
+            synchronized (RUNNING) {
+                while (!isReleasable()) {
+                    RUNNING.wait();
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public boolean isReleasable() {
+            acquired = acquired || RUNNING.tryAcquire(COUNT);
+            return acquired;
+        }
     }
 
     /**
@@ -232,30 +271,45 @@ public final class Lane {
     /**
      * For the work done periodically by the application, which concerns every scenario: runs it once for each of the lanes
      * in which a scenario is running. It is run without any lane while the application is starting.
+     * <p>
+     * The lanes don't wait for each other. One in which the previous execution isn't finished is skipped until the next time.
+     *
+     * @param executors provides the executor of a lane
+     * @param onError   called from the lane in which the task failed
      */
-    public static Runnable forEachRunning(Runnable runnable) {
+    public static Runnable forEachRunning(Runnable task, IntFunction<Executor> executors, Consumer<Throwable> onError) {
+        Set<Integer> busy = ConcurrentHashMap.newKeySet();
         return () -> {
             if (!started) {
-                runnable.run();
+                task.run();
                 return;
             }
-            List<Integer> running = IntStream.rangeClosed(1, COUNT).filter(lane -> !AVAILABLE.contains(lane)).boxed().toList();
-            RuntimeException failure = null;
-            for (int lane : running) {
-                try (Binding ignored = bind(lane)) {
-                    runnable.run();
-                } catch (RuntimeException e) {
-                    if (failure == null) {
-                        failure = e;
-                    } else {
-                        failure.addSuppressed(e);
-                    }
+            List<Integer> lanes = IntStream.rangeClosed(1, COUNT).filter(Lane::isRunning).filter(busy::add).boxed().toList();
+            lanes.forEach(lane -> executors.apply(lane).execute(() -> {
+                try {
+                    runIn(lane, task, onError);
+                } finally {
+                    busy.remove(lane);
+                }
+            }));
+        };
+    }
+
+    private static void runIn(int lane, Runnable task, Consumer<Throwable> onError) {
+        try (Binding ignored = bind(lane)) {
+            // the scenario might have ended while the task was waiting for a thread
+            if (isRunning(lane)) {
+                try {
+                    task.run();
+                } catch (Throwable e) {
+                    onError.accept(e);
                 }
             }
-            if (failure != null) {
-                throw failure;
-            }
-        };
+        }
+    }
+
+    private static boolean isRunning(int lane) {
+        return !AVAILABLE.contains(lane);
     }
 
     private static IllegalStateException interrupted(InterruptedException e) {

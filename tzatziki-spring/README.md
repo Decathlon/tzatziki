@@ -203,7 +203,8 @@ tests of the project run as before.
 
 ### What can't run in parallel
 
-A scenario tagged `@isolated` runs alone. Use it for whatever is shared by the whole JVM: environment variables and system
+A scenario tagged `@isolated` runs alone. With JUnit, it waits for a moment when no other one is running, usually at the end,
+instead of holding the others back. Use it for whatever is shared by the whole JVM: environment variables and system
 properties, `HttpInterceptor.enabled`, pausing a Kafka listener, and the static fields of your own steps (or hold them in a
 `LaneLocal`). Metrics are also shared: a scenario that checks the absolute value of a counter has to reset it as well.
 
@@ -244,8 +245,8 @@ tzatziki.parallel.beans=jobsManager,featuresConfiguration
 ### Threads
 
 The lane follows the calls to the application (with the `X-Tzatziki-Lane` header), `@Async`, `CompletableFuture`, the tasks
-submitted to a thread pool, the virtual threads and the Reactor threads. The `@Scheduled` methods are executed once for each
-running scenario. For any other thread, carry it yourself:
+submitted to a thread pool, the virtual threads and the Reactor threads. For any other thread, carry it
+yourself:
 
 ```java
 executor.submit(Lane.wrap(() -> doSomething()));
@@ -254,7 +255,20 @@ executor.submit(Lane.wrap(() -> doSomething()));
 A thread without a lane that calls a mocked url or the database gets an error, rather than the data of another scenario. It
 is accepted during an `@isolated` scenario, as there is no other one running.
 
+### Scheduled methods
+
+The `@Scheduled` methods are executed once for each running scenario, in all the lanes at the same time, so that a lane never
+waits for the jobs of the others. Within a lane:
+
+- they have as many threads as your scheduler (`spring.task.scheduling.pool.size`), and a method never overlaps with itself
+- an exception goes to the `ErrorHandler` of your scheduler. By default it is logged, by a thread named `lane-<n>-scheduling-<n>`
+- the delay of a `fixedDelay` starts when the executions are launched, not when they end
+
+A bean whose `@Scheduled` methods keep a state in a field, static or not, therefore has to be thread-safe.
+
 ### Limits
+
+- the `TaskDecorator` of a scheduler isn't applied to the threads that execute the `@Scheduled` methods in the lanes
 
 - The calls to the mocks are supported from Spring clients, Apache HttpClient 4 and 5, OkHttp, the JDK client and
   `HttpURLConnection`, and need `byte-buddy-agent`, which comes with Mockito. Reactor Netty is only supported through Spring
