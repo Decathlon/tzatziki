@@ -152,20 +152,17 @@ public class DatabaseSteps extends DatabaseConfiguration {
      * re-enabling them afterwards even if the insertion fails.
      */
     public void withTriggersDisabledIfNeeded(Runnable insertion) {
-        boolean toggleTriggers = disableTriggers.get();
-        if (toggleTriggers) {
-            setTriggers(DatabaseCleaner.TriggerStatus.disable);
+        if (!disableTriggers.get()) {
+            insertion.run();
+            return;
         }
+        Map<DataSource, List<String>> disabledTables = new LinkedHashMap<>();
         try {
+            getRegisteredDataSources().forEach(dataSource -> disabledTables.put(dataSource,
+                    DatabaseCleaner.toggleTriggers(dataSource, schemasToClean, DatabaseCleaner.TriggerStatus.disable)));
             insertion.run();
         } finally {
-            if (toggleTriggers) {
-                setTriggers(DatabaseCleaner.TriggerStatus.enable);
-            }
+            disabledTables.forEach((dataSource, tables) -> DatabaseCleaner.setTriggersOf(dataSource, tables, DatabaseCleaner.TriggerStatus.enable));
         }
-    }
-
-    private static void setTriggers(DatabaseCleaner.TriggerStatus status) {
-        getRegisteredDataSources().forEach(dataSource -> DatabaseCleaner.setTriggers(dataSource, schemasToClean, status));
     }
 }
