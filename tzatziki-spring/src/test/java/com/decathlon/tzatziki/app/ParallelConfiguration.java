@@ -86,6 +86,18 @@ public class ParallelConfiguration {
         return new StringRedisTemplate(redisConnectionFactory);
     }
 
+    // like what a library would do: its connection factory is not a bean
+    @Bean
+    public UnmanagedRedis unmanagedRedis(GenericContainer<?> valkey) {
+        LettuceConnectionFactory connectionFactory = new LettuceConnectionFactory(valkey.getHost(), valkey.getFirstMappedPort());
+        connectionFactory.afterPropertiesSet();
+        connectionFactory.start();
+        return new UnmanagedRedis(new StringRedisTemplate(connectionFactory));
+    }
+
+    public record UnmanagedRedis(StringRedisTemplate template) {
+    }
+
     @Bean
     public Visitor visitor() {
         return new Visitor();
@@ -195,6 +207,8 @@ public class ParallelConfiguration {
         @Autowired
         private StringRedisTemplate redisTemplate;
         @Autowired
+        private UnmanagedRedis unmanagedRedis;
+        @Autowired
         private Visitor visitor;
         @Autowired
         private Map<String, Greeter> greeters;
@@ -240,6 +254,8 @@ public class ParallelConfiguration {
         public void write(@PathVariable String store, @RequestBody String name) {
             if ("redis".equals(store)) {
                 redisTemplate.opsForValue().set("name", name);
+            } else if ("unmanaged-redis".equals(store)) {
+                unmanagedRedis.template().opsForValue().set("unmanaged-name", name);
             } else {
                 visitor.setName(name);
             }
@@ -247,7 +263,11 @@ public class ParallelConfiguration {
 
         @GetMapping("/parallel/state/{store}")
         public String read(@PathVariable String store) {
-            return "redis".equals(store) ? redisTemplate.opsForValue().get("name") : visitor.getName();
+            return switch (store) {
+                case "redis" -> redisTemplate.opsForValue().get("name");
+                case "unmanaged-redis" -> unmanagedRedis.template().opsForValue().get("unmanaged-name");
+                default -> visitor.getName();
+            };
         }
 
         @GetMapping("/parallel/greeter/{greeter}/{name}")

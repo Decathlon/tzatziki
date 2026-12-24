@@ -84,6 +84,10 @@ Feature: scenarios mocking the same url at the same time
       | redis | Luke |
       | redis | Leia |
       | redis | Han |
+      | unmanaged-redis | Darth |
+      | unmanaged-redis | Luke |
+      | unmanaged-redis | Leia |
+      | unmanaged-redis | Han |
       | bean | Darth |
       | bean | Luke |
       | bean | Leia |

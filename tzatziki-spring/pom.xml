@@ -161,6 +161,7 @@
                                 <exclude>**/SpringParallelTest.java</exclude>
                                 <exclude>**/PlainSpringParallelTest.java</exclude>
                                 <exclude>**/LaneSchedulingParallelTest.java</exclude>
+                                <exclude>**/LanePoolsParallelTest.java</exclude>
                             </excludes>
                         </configuration>
                     </execution>
@@ -175,6 +176,7 @@
                                 <include>**/SpringParallelTest.java</include>
                                 <include>**/PlainSpringParallelTest.java</include>
                                 <include>**/LaneSchedulingParallelTest.java</include>
+                                <include>**/LanePoolsParallelTest.java</include>
                             </includes>
                             <systemPropertyVariables>
                                 <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>

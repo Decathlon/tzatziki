@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.function.UnaryOperator;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
@@ -37,7 +38,7 @@ final class LanePools {
         }
         Instrumentation instrumentation = ByteBuddyAgent.install();
         exposeBridge(instrumentation);
-        LanePoolBridge.wrapper = task -> Lane.isBound() ? Lane.wrap(task) : task;
+        setWrapper(task -> Lane.isBound() ? Lane.wrap(task) : task);
         new AgentBuilder.Default()
                 .disableClassFormatChanges()
                 .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
@@ -66,6 +67,18 @@ final class LanePools {
             instrumentation.appendToBootstrapClassLoaderSearch(new JarFile(jar.toFile()));
         } catch (IOException e) {
             throw new UncheckedIOException("couldn't carry the lanes to the thread pools", e);
+        }
+    }
+
+    /**
+     * Cucumber loads all the classes of the glue packages: the bridge may already have been loaded from the classpath, in which
+     * case it isn't the one that the thread pools of the JDK call.
+     */
+    private static void setWrapper(UnaryOperator<Runnable> wrapper) {
+        try {
+            Class.forName(LanePoolBridge.class.getName(), true, null).getField("wrapper").set(null, wrapper);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("couldn't carry the lanes to the thread pools", e);
         }
     }
 

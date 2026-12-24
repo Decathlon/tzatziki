@@ -6,6 +6,7 @@ import org.springframework.aop.TargetSource;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 
 import java.util.ArrayList;
@@ -31,7 +32,7 @@ class LaneRedis {
     }
 
     Object routed(Object bean) {
-        if (!(bean instanceof LettuceConnectionFactory factory) || factory.isClusterAware() || factory.isRedisSentinelAware()) {
+        if (!(bean instanceof LettuceConnectionFactory factory) || !isRoutable(factory)) {
             return bean;
         }
         LaneLocal<LettuceConnectionFactory> perLane = new LaneLocal<>(() -> Lane.isBound() ? inDatabaseOfTheLane(factory) : factory);
@@ -53,13 +54,17 @@ class LaneRedis {
         return proxy.getProxy(factory.getClass().getClassLoader());
     }
 
-    private static LettuceConnectionFactory inDatabaseOfTheLane(LettuceConnectionFactory factory) {
+    static boolean isRoutable(LettuceConnectionFactory factory) {
+        return !factory.isClusterAware() && !factory.isRedisSentinelAware();
+    }
+
+    static LettuceConnectionFactory inDatabaseOfTheLane(LettuceConnectionFactory factory) {
         RedisStandaloneConfiguration source = factory.getStandaloneConfiguration();
         RedisStandaloneConfiguration configuration = new RedisStandaloneConfiguration(source.getHostName(), source.getPort());
         configuration.setUsername(source.getUsername());
         configuration.setPassword(source.getPassword());
         configuration.setDatabase(source.getDatabase() + Lane.current());
-        LettuceConnectionFactory result = new LettuceConnectionFactory(configuration, factory.getClientConfiguration());
+        LettuceConnectionFactory result = new LaneConnectionFactory(configuration, factory.getClientConfiguration());
         result.setShareNativeConnection(factory.getShareNativeConnection());
         result.setValidateConnection(factory.getValidateConnection());
         result.setConvertPipelineAndTxResults(factory.getConvertPipelineAndTxResults());
@@ -72,5 +77,11 @@ class LaneRedis {
         List<LettuceConnectionFactory> all = new ArrayList<>();
         factories.forEach(perLane -> all.addAll(perLane.all()));
         all.forEach(LettuceConnectionFactory::destroy);
+    }
+
+    static class LaneConnectionFactory extends LettuceConnectionFactory {
+        LaneConnectionFactory(RedisStandaloneConfiguration configuration, LettuceClientConfiguration clientConfiguration) {
+            super(configuration, clientConfiguration);
+        }
     }
 }

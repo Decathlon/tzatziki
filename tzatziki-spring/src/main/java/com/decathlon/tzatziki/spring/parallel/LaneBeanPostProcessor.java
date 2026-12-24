@@ -26,9 +26,10 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
 
     private static final boolean REST_CLIENT = ClassUtils.isPresent("org.springframework.web.client.RestClient", LaneBeanPostProcessor.class.getClassLoader())
             && ClassUtils.isPresent("com.decathlon.tzatziki.steps.HttpSteps", LaneBeanPostProcessor.class.getClassLoader());
+    static final boolean REDIS = ClassUtils.isPresent("org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory", LaneBeanPostProcessor.class.getClassLoader())
+            && ClassUtils.isPresent("io.lettuce.core.RedisClient", LaneBeanPostProcessor.class.getClassLoader());
 
-    private final LaneRedis redis = ClassUtils.isPresent("org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory", LaneBeanPostProcessor.class.getClassLoader())
-            && ClassUtils.isPresent("io.lettuce.core.RedisClient", LaneBeanPostProcessor.class.getClassLoader()) ? new LaneRedis() : null;
+    private final LaneRedis redis = REDIS ? new LaneRedis() : null;
     private ConfigurableListableBeanFactory beanFactory;
 
     @Override

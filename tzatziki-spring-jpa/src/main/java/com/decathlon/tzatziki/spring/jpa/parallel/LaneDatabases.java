@@ -20,7 +20,7 @@ import java.util.regex.Pattern;
 @Slf4j
 class LaneDatabases {
 
-    private static final Pattern URL = Pattern.compile("(jdbc:postgresql://[^/]+/)([^?]+)(\\?.*)?");
+    private static final Pattern URL = Pattern.compile("(jdbc:(?:[^:/]+:)*postgresql://[^/]+/)([^?]+)(\\?.*)?");
     private static final String OBJECT_IN_USE = "55006";
     private static final int MAX_ATTEMPTS = 10;
 

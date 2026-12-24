@@ -45,6 +45,9 @@ public class LaneContextCustomizerFactory implements ContextCustomizerFactory {
             }
             if (ClassUtils.isPresent("net.bytebuddy.agent.ByteBuddyAgent", context.getClassLoader())) {
                 LanePools.install();
+                if (LaneBeanPostProcessor.REDIS) {
+                    LaneRedisConnections.install();
+                }
                 if (ClassUtils.isPresent("com.decathlon.tzatziki.steps.HttpSteps", context.getClassLoader())) {
                     LaneHttpClients.install();
                 }

@@ -234,7 +234,7 @@ tzatziki.parallel.beans=jobsManager,featuresConfiguration
 | HTTP mocks | its own |
 | `@MockitoBean`, `@MockitoSpyBean` | its own stubs and invocations; the state of the object behind a spy is still shared |
 | Quartz | its own scheduler, for the ones created by a `SchedulerFactoryBean` |
-| Redis | its own database, with a standalone server and Lettuce; Redis has 16 by default, which allows 15 lanes |
+| Redis | its own database, with a standalone server and Lettuce, even for the connection factories that are not beans; Redis has 16 by default, which allows 15 lanes |
 | PostgreSQL | [its own database](../tzatziki-spring-jpa/README.md#running-the-scenarios-in-parallel-experimental) |
 | MongoDB | [its own database](../tzatziki-spring-mongodb/README.md#running-the-scenarios-in-parallel-experimental) |
 | Kafka with Spring | [its own broker](../tzatziki-spring-kafka/README.md#running-the-scenarios-in-parallel-experimental) |
