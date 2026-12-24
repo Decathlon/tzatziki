@@ -98,6 +98,6 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
     private static TaskDecorator carryingLane(Object executor, Class<?> type) {
         // there is no getter for the decorator the application might have configured
         TaskDecorator existing = (TaskDecorator) ReflectionTestUtils.getField(executor, type, "taskDecorator");
-        return existing == null ? Lane::wrap : task -> Lane.wrap(existing.decorate(task));
+        return task -> LaneTasks.track(Lane.wrap(existing == null ? task : existing.decorate(task)));
     }
 }

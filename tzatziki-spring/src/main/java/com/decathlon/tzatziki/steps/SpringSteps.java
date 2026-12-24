@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.spring.parallel.LaneBeans;
+import com.decathlon.tzatziki.spring.parallel.LaneTasks;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
 import com.decathlon.tzatziki.utils.JacksonMapper;
@@ -73,6 +74,8 @@ public class SpringSteps {
             http.setRelativeUrlRewriter(path -> "http://localhost:%s%s".formatted(localServerPort, path));
         }
         if (applicationContext != null) {
+            // they could otherwise fill again the caches and the database once cleaned
+            LaneTasks.awaitPrevious();
             we_clear_all_the_caches(always());
             applicationContext.getBeanProvider(LaneBeans.class).ifAvailable(LaneBeans::startSchedulers);
 

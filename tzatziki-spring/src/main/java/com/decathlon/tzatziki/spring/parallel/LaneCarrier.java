@@ -62,10 +62,14 @@ class LaneCarrier implements MethodInterceptor {
 
     private Object carryingLane(Method method, Object argument) {
         if (argument instanceof Runnable task) {
-            return method.getName().startsWith("schedule") && !Lane.isBound() ? forEachRunning(method, task) : Lane.wrap(task);
+            if (method.getName().startsWith("schedule")) {
+                return Lane.isBound() ? Lane.wrap(task) : forEachRunning(method, task);
+            }
+            return LaneTasks.track(Lane.wrap(task));
         }
         if (argument instanceof Callable<?> task) {
-            return Lane.wrapCallable(task);
+            Callable<?> carrying = Lane.wrapCallable(task);
+            return method.getName().startsWith("schedule") ? carrying : LaneTasks.track(carrying);
         }
         if (argument instanceof Collection<?> tasks) {
             return tasks.stream().map(task -> carryingLane(method, task)).toList();

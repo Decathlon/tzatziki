@@ -279,6 +279,8 @@ A bean whose `@Scheduled` methods keep a state in a field, static or not, theref
   decorate their executors with `Lane::wrap`
 - the default log level of the scenarios (`ERROR`) also applies to the appenders of your own steps: raise it with
   `LoggerSteps.setDefaultLevel(...)` if you read them
+- before starting, a scenario waits up to 5 seconds for the asynchronous tasks (`@Async`, or submitted to an executor bean) left
+  by the previous one of its lane. Beyond that, a warning is logged and they are no longer waited for
 - `SpringSteps.clearThreadPoolExecutor` only applies to the `@isolated` scenarios
 - `@DirtiesContext`, several Spring contexts and `spring.main.lazy-initialization=true` are not supported
 - `CacheManager` can't be injected by its concrete type
