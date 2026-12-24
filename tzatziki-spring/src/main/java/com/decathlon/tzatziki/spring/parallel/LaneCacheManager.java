@@ -4,6 +4,7 @@ import com.decathlon.tzatziki.utils.LaneLocal;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 
+import java.io.Serializable;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
@@ -37,7 +38,8 @@ class LaneCacheManager implements CacheManager {
         return delegate.getCacheNames();
     }
 
-    private record LaneKey(String generation, Object key) {
+    // some caches serialize their keys, and treat a failure to do so as a missing entry
+    private record LaneKey(String generation, Object key) implements Serializable {
     }
 
     private static class LaneCache implements Cache {
@@ -54,8 +56,9 @@ class LaneCacheManager implements CacheManager {
             return UUID.randomUUID().toString();
         }
 
-        private LaneKey laneKey(Object key) {
-            return new LaneKey(generation.get(), key);
+        private Object laneKey(Object key) {
+            // the type of the keys can be enforced by the cache, and it is usually a String
+            return key instanceof String ? generation.get() + ":" + key : new LaneKey(generation.get(), key);
         }
 
         @Override

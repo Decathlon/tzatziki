@@ -193,7 +193,8 @@ or with a system property of the test JVM, which wins over the file:
 ```
 
 Set it to `1`, or remove it, to go back to a serial execution. Nothing else is needed with JUnit: the parallel execution of
-Cucumber is configured for you. With TestNG, also use `@DataProvider(parallel = true)`.
+Cucumber is configured for you, unless your project sets `cucumber.execution.parallel.enabled=false`: remove it, otherwise the
+scenarios still run one by one. With TestNG, also use `@DataProvider(parallel = true)`.
 
 It needs JUnit 6.1 and Cucumber 8.1 or later: check that your project, or its BOM, doesn't force older versions. More lanes
 isn't always faster: they share the CPU with the containers of your tests, so start with 4 and measure.

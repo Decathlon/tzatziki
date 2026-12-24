@@ -16,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ClassUtils;
 
 import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.concurrent.Executor;
 
 /**
@@ -58,7 +59,7 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
             return new LaneCacheManager(cacheManager);
         }
         if (bean instanceof TaskScheduler || (bean instanceof TaskExecutor && !isDecorated(bean))) {
-            return LaneCarrier.proxy(bean, !Modifier.isFinal(bean.getClass().getModifiers()));
+            return LaneCarrier.proxy(bean, isExtensible(bean.getClass()));
         }
         if (bean instanceof Executor && !isDecorated(bean) && isDeclaredAsAnInterface(beanName)) {
             return LaneCarrier.proxy(bean, false);
@@ -72,6 +73,13 @@ public class LaneBeanPostProcessor implements BeanPostProcessor, BeanFactoryAwar
         if (redis != null) {
             redis.close();
         }
+    }
+
+    // a final method would be executed on the proxy itself, whose fields are empty
+    private static boolean isExtensible(Class<?> type) {
+        return !Modifier.isFinal(type.getModifiers()) && Arrays.stream(type.getMethods())
+                .filter(method -> method.getDeclaringClass() != Object.class)
+                .noneMatch(method -> Modifier.isFinal(method.getModifiers()) && !Modifier.isStatic(method.getModifiers()));
     }
 
     private static boolean isDecorated(Object executor) {
