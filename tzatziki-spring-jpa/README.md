@@ -87,6 +87,18 @@ public class ApplicationSteps {
 
 *Note: The code mostly uses Spring classes to manipulate the database so this should work with most vendors.*
 
+### Disabling the JIT of PostgreSQL
+
+If the calls of your application that run a query with many joins take seconds in the tests, try to disable the JIT. PostgreSQL
+knows nothing about tables that have just been filled, so it can overestimate the cost of such a query and compile it for much
+longer than it takes to run it:
+
+```java
+new PostgreSQLContainer<>("postgres:16-alpine").withCommand("postgres", "-c", "fsync=off", "-c", "jit=off");
+```
+
+`withCommand` replaces the default command of Testcontainers, which is why `fsync=off` is repeated.
+
 ## Inserting data
 
 You will need a CrudRespository<YourEntity> for it work. If you don't have one for your production code,
