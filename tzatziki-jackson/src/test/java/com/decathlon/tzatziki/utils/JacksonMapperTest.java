@@ -77,4 +77,13 @@ public class JacksonMapperTest {
         Assertions.assertEquals(1, users.size());
         Assertions.assertTrue(users.contains(User.builder().id(1).name("DVador").score(100).build()));
     }
+
+    @Test
+    public void theDotNotationIsExpandedWhereverItIsInTheJson() {
+        Assertions.assertEquals(Map.of("user", Map.of("name", "bob")), Mapper.read("{\"user.name\": \"bob\"}", Map.class));
+        Assertions.assertEquals(Map.of("users", List.of(Map.of("user", Map.of("name", "bob")))),
+                Mapper.read("{\"users\": [{\"user.name\": \"bob\"}]}", Map.class));
+        Assertions.assertEquals(List.of(Map.of("user", Map.of("name", "bob"))), Mapper.readAsAListOf("- user.name: bob", Map.class));
+        Assertions.assertEquals(Map.of("url", "http://a.b:80"), Mapper.read("{\"url\": \"http://a.b:80\"}", Map.class));
+    }
 }

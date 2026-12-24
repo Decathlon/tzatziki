@@ -8,10 +8,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class Mapper {
+    private static final String NOT_A_REGEX_FLAG = "(?![ \"']*\\?e)";
+    private static final Pattern DOT_NOTATION = Pattern.compile(
+            "(?>([ \\-]*))" + NOT_A_REGEX_FLAG + "([^.:]+)\\.((?>[^:]+)(?<!\\d{4}-\\d{2}-\\d{2}T\\d{2}):" + NOT_A_REGEX_FLAG + ".*)");
     private static boolean convertDotPropertiesToObject = true;
 
     public static void shouldConvertDotPropertiesToObject(boolean shouldConvertDotPropertiesToObject) {
@@ -51,12 +56,22 @@ public class Mapper {
         return provider.get();
     }
 
+    @SuppressWarnings("unchecked")
     public static <E> E read(String content) {
+        if (content != null && convertDotPropertiesToObject && (isList(content) || isJson(content))) {
+            Object value = readUntyped(content);
+            if (!hasDotNotation(value)) return (E) value;
+        }
         content = toYaml(content);
         return delegate.read(content);
     }
 
+    @SuppressWarnings("unchecked")
     public static <E> List<E> readAsAListOf(String content, Class<E> clazz) {
+        if (clazz == Map.class && content != null && convertDotPropertiesToObject && isList(content)) {
+            List<Object> values = delegate.read(content, List.class);
+            if (values.stream().allMatch(Map.class::isInstance) && !hasDotNotation(values)) return (List<E>) values;
+        }
         content = toYaml(content);
         if (clazz == Type.class) clazz = (Class<E>) Class.class;
         return delegate.readAsAListOf(content, clazz);
@@ -68,7 +83,12 @@ public class Mapper {
         return read(content, (Type) clazz);
     }
 
+    @SuppressWarnings("unchecked")
     public static <E> E read(String content, Type type) {
+        if (type == Map.class && content != null && convertDotPropertiesToObject && !isList(content) && isJson(content)) {
+            Object value = readUntyped(content);
+            if (!hasDotNotation(value)) return (E) value;
+        }
         content = toYaml(content);
         return delegate.read(content, type);
     }
@@ -91,26 +111,41 @@ public class Mapper {
         return delegate.toYaml(object);
     }
 
+    private static Object readUntyped(String content) {
+        return isList(content) ? delegate.read(content, List.class) : delegate.read(content, Map.class);
+    }
+
+    /**
+     * Tells if the value could be changed by {@link #dotNotationToYamlObject}, in which case it has to go through YAML.
+     */
+    private static boolean hasDotNotation(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return map.entrySet().stream()
+                    .anyMatch(entry -> String.valueOf(entry.getKey()).contains(".") || hasDotNotation(entry.getValue()));
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().anyMatch(item -> item instanceof String string ? string.contains(".") : hasDotNotation(item));
+        }
+        return false;
+    }
+
     private static String dotNotationToYamlObject(String content) {
         List<String> lines = content.lines().collect(Collectors.toList());
 
         for (int idx = 0; idx < lines.size(); idx++) {
-            String line;
-            String matchOnlyIfNonRegexFlag = "(?![ \"']*\\?e)";
-            String captureDotNotation = "(?>([ \\-]*))" + matchOnlyIfNonRegexFlag + "([^.:]+)\\.((?>[^:]+)(?<!\\d{4}-\\d{2}-\\d{2}T\\d{2}):" + matchOnlyIfNonRegexFlag + ".*)";
-            while ((line = lines.get(idx)).matches(captureDotNotation)) {
-                String rootObjectIndent = line.replaceAll(captureDotNotation, "$1").replace("-", " ");
+            Matcher matcher;
+            while ((matcher = DOT_NOTATION.matcher(lines.get(idx))).matches()) {
+                String rootObjectIndent = matcher.group(1).replace("-", " ");
                 String subObjectIndent = "  " + rootObjectIndent;
-                lines.set(idx, line.replaceAll(captureDotNotation, "$1$2:"));
-                // We don't need Sonar to check this line as the input data is trusted (it's coming from the feature file itself)
-                lines.add(idx + 1, line.replaceAll(captureDotNotation, subObjectIndent + "$3")); // NOSONAR
+                lines.set(idx, matcher.group(1) + matcher.group(2) + ":");
+                lines.add(idx + 1, subObjectIndent + matcher.group(3));
                 for (int subIdx = idx + 2; subIdx < lines.size() && (lines.get(subIdx).startsWith(subObjectIndent) || lines.get(subIdx).startsWith(rootObjectIndent + "-")); subIdx++) {
                     lines.set(subIdx, "  " + lines.get(subIdx));
                 }
             }
         }
 
-        return lines.stream().collect(Collectors.joining("\n"));
+        return String.join("\n", lines);
     }
 
     public static boolean isJson(String value) {
