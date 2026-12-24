@@ -5,6 +5,7 @@ import com.decathlon.tzatziki.utils.Fields;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
@@ -44,6 +45,14 @@ public class KafkaInterceptor {
     private static final Map<TopicPartition, Long> CURRENT_OFFSETS = synchronizedMap(new LinkedHashMap<>());
     public static boolean awaitForSuccessfullOnly;
 
+    /**
+     * The consumers of an application are often tuned to fetch large batches (fetch.min.bytes): the broker then holds back
+     * the few messages of a scenario until fetch.max.wait.ms. The delay is capped rather than removed, so that the messages
+     * published together are still likely to be received in the same batch.
+     */
+    public static final String MAX_FETCH_WAIT_PROPERTY = "tzatziki.spring.kafka.max-fetch-wait-ms";
+    private static final int DEFAULT_MAX_FETCH_WAIT_MS = 100;
+
     private static boolean enabled = true;
 
     public static void enable() {
@@ -74,9 +83,23 @@ public class KafkaInterceptor {
     public Object beanCreation(ProceedingJoinPoint joinPoint) throws Throwable {
         Object bean = joinPoint.proceed();
         if (bean instanceof DefaultKafkaConsumerFactory consumerFactory) {
+            capFetchWait(consumerFactory);
             return proxyOfConsumerFactory(consumerFactory);
         }
         return bean;
+    }
+
+    private static void capFetchWait(DefaultKafkaConsumerFactory<?, ?> consumerFactory) {
+        Map<String, Object> configs = consumerFactory.getConfigurationProperties();
+        int maxFetchWait = Integer.getInteger(MAX_FETCH_WAIT_PROPERTY, DEFAULT_MAX_FETCH_WAIT_MS);
+        if (intConfig(configs, ConsumerConfig.FETCH_MIN_BYTES_CONFIG, ConsumerConfig.DEFAULT_FETCH_MIN_BYTES) > 1
+                && intConfig(configs, ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, ConsumerConfig.DEFAULT_FETCH_MAX_WAIT_MS) > maxFetchWait) {
+            consumerFactory.updateConfigs(Map.of(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, maxFetchWait));
+        }
+    }
+
+    private static int intConfig(Map<String, Object> configs, String name, int defaultValue) {
+        return ofNullable(configs.get(name)).map(value -> Integer.parseInt(value.toString().trim())).orElse(defaultValue);
     }
 
     public static Map<TopicPartition, Long> offsets() {

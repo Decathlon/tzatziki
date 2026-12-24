@@ -271,11 +271,20 @@ You can set the current offset of a consumer directly with the following step:
 But if the current offset of user-group-id on the topic users-with-headers is 2
 ```
 
+The `@KafkaListener`s of this group are stopped while the offset is altered, then restarted.
+
 If you need to manually wait for a group-id to have a fully consumed a topic, you can do so with:
 
 ```gherkin
 When the users-group-id group id has fully consumed the json-users-input topic
 ```
+
+## Consumers waiting for large batches
+
+With a high `fetch.min.bytes`, the broker holds back the few messages of a scenario until `fetch.max.wait.ms`, so each consumed message costs that delay.
+For the `DefaultKafkaConsumerFactory` beans of your application that set `fetch.min.bytes`, `fetch.max.wait.ms` is therefore capped at 100 ms in the tests.
+
+If a test needs a longer delay, for example to receive many messages in a single batch, raise the cap with the system property `tzatziki.spring.kafka.max-fetch-wait-ms`.
 
 ## A word about offsets
 

@@ -12,7 +12,8 @@ every table it empties, which is slow on many small tables: `DatabaseCleaner.set
 `DELETE` with `session_replication_role = replica` (superuser required, like trigger management) and restarts the
 sequences instead. Unlike `TRUNCATE ... CASCADE`, it does not empty the tables referencing the cleaned ones when they
 are excluded from cleaning or in a schema not cleaned. `ENABLE ALWAYS` and `ENABLE REPLICA` triggers are still fired by
-these `DELETE`s: keep the default `TRUNCATE` strategy if your schema has some on `DELETE`.
+these `DELETE`s: keep the default `TRUNCATE` strategy if your schema has some on `DELETE`. PostgreSQL can also
+reuse the space freed by the `DELETE`s, so the queries without `ORDER BY` might not return the rows in their insertion order.
 
 ## Dependency
 

@@ -188,25 +188,53 @@ public class DatabaseCleaner {
     }
 
     public static void setTriggers(DataSource dataSource, List<String> schemas, TriggerStatus status) {
-        schemas.forEach(schema -> setTriggers(dataSource, schema, status));
+        toggleTriggers(dataSource, schemas, status);
     }
 
     /**
      * Enables or disables all the triggers of the tables of the schema, skipping the tables already in the requested state.
      */
-    @SneakyThrows
     public static void setTriggers(DataSource dataSource, String schema, TriggerStatus status) {
+        toggleTriggers(dataSource, List.of(schema), status);
+    }
+
+    /**
+     * Same as {@link #setTriggers(DataSource, List, TriggerStatus)}.
+     *
+     * @return the qualified names of the tables whose triggers were toggled, to be given back to {@link #setTriggersOf}
+     */
+    @SneakyThrows
+    public static List<String> toggleTriggers(DataSource dataSource, List<String> schemas, TriggerStatus status) {
+        List<String> tables = new ArrayList<>();
         inTransaction(dataSource, connection -> {
-            List<String> tables = findTables(connection, schema, TRIGGER_TO_TOGGLE_QUERY.formatted(status == TriggerStatus.enable ? "=" : "<>"));
-            if (!tables.isEmpty()) {
-                try (Statement statement = connection.createStatement()) {
-                    for (String table : tables) {
-                        statement.addBatch("ALTER TABLE %s %s TRIGGER ALL".formatted(table, status)); // NOSONAR identifiers come from the database metadata
-                    }
-                    statement.executeBatch();
-                }
+            for (String schema : schemas) {
+                tables.addAll(findTables(connection, schema, TRIGGER_TO_TOGGLE_QUERY.formatted(status == TriggerStatus.enable ? "=" : "<>")));
             }
+            setTriggersOf(connection, tables, status);
         });
+        return tables;
+    }
+
+    /**
+     * Enables or disables all the triggers of the given tables, without looking for the ones needing it.
+     */
+    @SneakyThrows
+    public static void setTriggersOf(DataSource dataSource, List<String> tables, TriggerStatus status) {
+        if (!tables.isEmpty()) {
+            inTransaction(dataSource, connection -> setTriggersOf(connection, tables, status));
+        }
+    }
+
+    private static void setTriggersOf(Connection connection, List<String> tables, TriggerStatus status) throws SQLException {
+        if (tables.isEmpty()) {
+            return;
+        }
+        try (Statement statement = connection.createStatement()) {
+            for (String table : tables) {
+                statement.addBatch("ALTER TABLE %s %s TRIGGER ALL".formatted(table, status)); // NOSONAR identifiers come from the database metadata
+            }
+            statement.executeBatch();
+        }
     }
 
     @SneakyThrows

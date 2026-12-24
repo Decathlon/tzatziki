@@ -8,8 +8,11 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.support.SendResult;
 
 import java.util.*;
@@ -36,6 +39,7 @@ public class SpringKafkaBackend implements KafkaBackend {
     private final List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories;
     private final List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories;
     private final List<ConsumerFactory<String, String>> jsonConsumerFactories;
+    private final KafkaListenerEndpointRegistry listeners;
 
     public SpringKafkaBackend(
             KafkaTemplate<GenericRecord, GenericRecord> avroKeyMessageKafkaTemplate,
@@ -43,13 +47,15 @@ public class SpringKafkaBackend implements KafkaBackend {
             KafkaTemplate<String, String> jsonKafkaTemplate,
             List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories,
             List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories,
-            List<ConsumerFactory<String, String>> jsonConsumerFactories) {
+            List<ConsumerFactory<String, String>> jsonConsumerFactories,
+            KafkaListenerEndpointRegistry listeners) {
         this.avroKeyMessageKafkaTemplate = avroKeyMessageKafkaTemplate;
         this.avroKafkaTemplate = avroKafkaTemplate;
         this.jsonKafkaTemplate = jsonKafkaTemplate;
         this.avroJacksonConsumerFactories = avroJacksonConsumerFactories;
         this.avroConsumerFactories = avroConsumerFactories;
         this.jsonConsumerFactories = jsonConsumerFactories;
+        this.listeners = listeners;
     }
 
     // ===== Producing =====
@@ -207,6 +213,28 @@ public class SpringKafkaBackend implements KafkaBackend {
     @Override
     public void enableOffsetManagement() {
         KafkaInterceptor.enable();
+    }
+
+    @Override
+    public Runnable stopConsumersOf(String groupId) {
+        if (listeners == null) {
+            return KafkaBackend.super.stopConsumersOf(groupId);
+        }
+        List<? extends MessageListenerContainer> stopped = listeners.getAllListenerContainers().stream()
+                .filter(container -> groupId.equals(container.getGroupId()))
+                .flatMap(SpringKafkaBackend::consumersOf)
+                .filter(MessageListenerContainer::isRunning)
+                .toList();
+        CompletableFuture.allOf(stopped.stream()
+                .map(container -> CompletableFuture.runAsync(container::stop))
+                .toArray(CompletableFuture[]::new)).join();
+        return () -> stopped.forEach(MessageListenerContainer::start);
+    }
+
+    private static Stream<? extends MessageListenerContainer> consumersOf(MessageListenerContainer container) {
+        return container instanceof ConcurrentMessageListenerContainer<?, ?> concurrentContainer
+                ? concurrentContainer.getContainers().stream()
+                : Stream.of(container);
     }
 
     // ===== Admin =====

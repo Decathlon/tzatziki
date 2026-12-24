@@ -13,6 +13,7 @@ import org.reflections.util.ConfigurationBuilder;
 import java.lang.reflect.Type;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,6 +29,10 @@ public class TypeParser {
     private static List<ClassPath.ClassInfo> allClasses;
     private static Reflections reflections;
     private static final Map<String, Type> KNOWN_TYPES = new LinkedHashMap<>();
+    /**
+     * Whether a class of that name exists: answering takes a scan of the whole classpath.
+     */
+    private static final Map<String, Boolean> EXISTING_CLASSES = new ConcurrentHashMap<>();
     private static String defaultPackage = null;
 
     public static String getDefaultPackage() {
@@ -100,7 +105,8 @@ public class TypeParser {
     }
 
     public static boolean hasClass(String className) {
-        return classes().stream().anyMatch(clazz -> clazz.getName().equals(className) || clazz.getSimpleName().equals(className));
+        return EXISTING_CLASSES.computeIfAbsent(className, name -> classes().stream()
+                .anyMatch(clazz -> clazz.getName().equals(name) || clazz.getSimpleName().equals(name)));
     }
 
     private static List<String> splitNames(String input) {

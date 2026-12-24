@@ -1075,3 +1075,28 @@ Feature: to interact with objects in the context
   @ignore @run-manually
   Scenario: an async steps failing should generate an error in the After step
     Given that after 10ms value is equal to "test"
+
+  Scenario Template: a multi-line yaml string can be inlined in a list with <variable>
+    Given that item is:
+      """
+        id: 1
+        name: bob
+      """
+    When items is:
+      """yml
+      items:
+        - <variable>
+      other: value
+      """
+    Then items is equal to:
+      """yml
+      items:
+        - id: 1
+          name: bob
+      other: value
+      """
+
+    Examples:
+      | variable   |
+      | {{item}}   |
+      | {{{item}}} |
