@@ -271,6 +271,8 @@ You can set the current offset of a consumer directly with the following step:
 But if the current offset of user-group-id on the topic users-with-headers is 2
 ```
 
+The `@KafkaListener`s of this group are stopped while the offset is altered, then restarted.
+
 If you need to manually wait for a group-id to have a fully consumed a topic, you can do so with:
 
 ```gherkin

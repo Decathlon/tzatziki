@@ -127,6 +127,15 @@ public class KafkaSteps {
 
     @Given(THAT + "the current offset of " + VARIABLE + " on the topic " + VARIABLE_OR_TEMPLATE_PATTERN + " is (\\d+)$")
     public void that_the_current_offset_the_groupid_on_topic_is(String groupId, String topic, long offset) throws Exception {
+        Runnable restartConsumers = getBackend().stopConsumersOf(groupId);
+        try {
+            setCurrentOffset(groupId, topic, offset);
+        } finally {
+            restartConsumers.run();
+        }
+    }
+
+    private void setCurrentOffset(String groupId, String topic, long offset) throws Exception {
         try (Admin admin = Admin.create(getBackend().adminProperties())) {
             admin.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata().get();
             TopicPartition topicPartition = new TopicPartition(objects.resolve(topic), 0);
