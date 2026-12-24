@@ -6,6 +6,7 @@ import com.decathlon.tzatziki.utils.Methods;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
@@ -95,7 +96,7 @@ public class SpringKafkaBackend implements KafkaBackend {
             return null;
         }
         return (Consumer<String, GenericRecord>) avroConsumers.get().computeIfAbsent(topic,
-                t -> avroConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_avro_" + t, ""));
+                t -> avroConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_avro_" + t, null, "", withoutFetchDelay()));
     }
 
     @Override
@@ -104,7 +105,7 @@ public class SpringKafkaBackend implements KafkaBackend {
             return null;
         }
         return jsonConsumers.get().computeIfAbsent(topic,
-                t -> jsonConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_json_" + t, ""));
+                t -> jsonConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_json_" + t, null, "", withoutFetchDelay()));
     }
 
     @Override
@@ -120,7 +121,7 @@ public class SpringKafkaBackend implements KafkaBackend {
             return Collections.emptyList();
         }
         return avroJacksonConsumers.get().computeIfAbsent(topic, t -> avroJacksonConsumerFactories.stream()
-                .map(factory -> factory.createConsumer(UUID.randomUUID() + "_avro_jackson_" + t, ""))
+                .map(factory -> factory.createConsumer(UUID.randomUUID() + "_avro_jackson_" + t, null, "", withoutFetchDelay()))
                 .toList());
     }
 
@@ -252,6 +253,17 @@ public class SpringKafkaBackend implements KafkaBackend {
     }
 
     // ===== Private helpers =====
+
+    /**
+     * The factories are the ones of the application: when they are tuned to fetch large batches,
+     * the broker would hold back the few messages of a scenario until fetch.max.wait.ms.
+     */
+    private static Properties withoutFetchDelay() {
+        Properties properties = new Properties();
+        properties.setProperty(ConsumerConfig.FETCH_MIN_BYTES_CONFIG, "1");
+        properties.setProperty(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, "10");
+        return properties;
+    }
 
     private <K, V> SendResult<K, V> blockingSend(KafkaTemplate<K, V> kafkaTemplate, ProducerRecord<K, V> producerRecord) {
         if (kafkaTemplate == null) {

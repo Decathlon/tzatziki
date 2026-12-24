@@ -20,6 +20,9 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.function.Predicate;
 
 import static com.decathlon.tzatziki.utils.Comparison.COMPARING_WITH;
@@ -30,6 +33,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 @SuppressWarnings("java:S100") // Allow method names with underscores for BDD steps
 public class SpringSteps {
+
+    private static final Executor CACHE_CLEARING = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "tzatziki-cache-clearing");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final ObjectSteps objects;
     private final HttpSteps http;
@@ -104,9 +113,13 @@ public class SpringSteps {
     private void clear_caches(Guard guard, Predicate<String> cachePredicate) {
         guard.in(objects, () -> {
             if (cacheManagers != null) {
-                cacheManagers.forEach(cacheManager -> cacheManager.getCacheNames().stream()
-                        .filter(cachePredicate)
-                        .map(cacheManager::getCache).filter(Objects::nonNull).forEach(Cache::invalidate));
+                // clearing a remote cache is mostly waiting for its answer
+                CompletableFuture.allOf(cacheManagers.stream()
+                        .flatMap(cacheManager -> cacheManager.getCacheNames().stream()
+                                .filter(cachePredicate)
+                                .map(cacheManager::getCache).filter(Objects::nonNull))
+                        .map(cache -> CompletableFuture.runAsync(Lane.wrap(cache::invalidate), CACHE_CLEARING))
+                        .toArray(CompletableFuture[]::new)).join();
             }
         });
     }

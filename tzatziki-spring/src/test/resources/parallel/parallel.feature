@@ -179,3 +179,24 @@ Feature: scenarios mocking the same url at the same time
 
   Scenario: the server is the one expected by the execution of the pom.xml
     Then calling "/parallel/server" returns "{{{_properties.expectedServer}}}"
+
+  Scenario Outline: clearing the caches clears the ones of the scenario (<name>)
+    Given that the cache nameOfTheCache will contain:
+      """
+      name: <name>
+      """
+    And that within 5000ms the cache nameOfTheCache contains:
+      """
+      name: <name>
+      """
+    When we clear all the caches
+    Then the cache nameOfTheCache contains:
+      """
+      name: ?isNull
+      """
+
+    Examples:
+      | name |
+      | Darth |
+      | Luke |
+      | Leia |

@@ -288,6 +288,12 @@ Then the users topic contains 3 users
 Then the empty-topic topic contains 0 users
 ```
 
+With `0`, the step fails if there is already a message on the topic, or if one arrives in the next 100 ms. To watch the topic
+for longer, use `during`:
+```gherkin
+Then during 1000ms the empty-topic topic contains 0 users
+```
+
 **From beginning:**
 ```gherkin
 Then from the beginning the users topic contains a user:
