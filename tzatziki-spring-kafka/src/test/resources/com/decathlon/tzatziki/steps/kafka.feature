@@ -201,6 +201,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       - "?e .*received user with messageKey \\{\"a_key\": \"a-value\"} on users-with-avro-key-0@0: \\{\"id\": null, \"name\": null}"
       """
 
+  @isolated
   Scenario Template: replaying a topic should only be replaying the messages received in this test
     When this user is consumed from the users topic:
       """yml
@@ -255,6 +256,19 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       | group-id              |
       | users-group-id        |
       | users-group-id-replay |
+
+  Scenario: the listeners of a group leave it while its offsets are altered
+    When these json messages are consumed from the json-users-input topic:
+      """yml
+      - id: 1
+        name: bob
+      """
+    Then the group users-group-id has no member until its listeners are restarted
+    And these json messages are consumed from the json-users-input topic:
+      """yml
+      - id: 2
+        name: lisa
+      """
 
   Scenario: we can use an avro schema having nested records
     Given this avro schema:
@@ -595,6 +609,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       """
     Then the stuffs topic contains 1 stuff
 
+  @isolated
   Scenario: we specify that the messages have to be successfully consumed by the listener (without throwing an expection)
     Given that the message counter will success, error then success
     And these json messages are successfully consumed from the json-users-input topic:
@@ -604,6 +619,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       | 3  | carlo   |
     Then we have received 3 messages on the topic json-users-input
 
+  @isolated
   Scenario: successfully consumed cleanup resets interceptor state after a failure
     Given that the message counter will error then success
     And this avro schema:
@@ -624,6 +640,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
     And that the kafka interceptor success-only mode is disabled
     And within 2000ms we have received 1 message on the topic users
 
+  @isolated
   Scenario: we can actively wait for a topic to be fully consumed
     Given that the message counter will success, error then success
     And these json messages are published on the json-users-input topic:
@@ -654,7 +671,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       name: poll-trigger
       """
     Then within 2000ms the json-users-input topic was just polled
-    And we have received 1 message on the topic json-users-input
+    And within 2000ms we have received 1 message on the topic json-users-input
 
   Scenario: we can publish with a templated value in the topic name
     Given that topicId is "123"
@@ -692,7 +709,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       id: 1
       name: bob
       """
-    Then we have received 1 message on the topic users
+    Then within 2000ms we have received 1 message on the topic users
 
   Scenario Template: we can assert that a message has been sent on a template topic (repeatedly)
     Given that topicName is "exposed-users-topic"
@@ -728,7 +745,7 @@ Feature: to interact with a spring boot service having a connection to a kafka q
       - id: 3
         name: tom
       """
-    Then we have received 3 messages on the topic users
+    Then within 2000ms we have received 3 messages on the topic users
 
     But if the current offset of <group-id> on the topic {{topicName}} is 1
     And if <group-id> == users-group-id-replay => we resume replaying the topic users

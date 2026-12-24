@@ -140,6 +140,14 @@ Then the users document contains nothing
 Consistent with the other steps in the Core and Http module, you can assert that the document contains `only` `exactly` 
 or `at least` and possibly `in order` the given rows, as a table, a YAML or a Json.
 
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+each lane uses its own database, named `<database>_lane<n>`. It is copied, with its indexes, from the one the application
+started with, and dropped when the application stops.
+
+The lane is chosen by the `MongoDatabaseFactory`: a `MongoClient` used directly, and the reactive driver, are not isolated.
+
 # More examples
 
 For more examples you can have a look at the tests:

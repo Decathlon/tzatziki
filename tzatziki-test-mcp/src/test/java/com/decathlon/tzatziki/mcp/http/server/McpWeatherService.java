@@ -24,6 +24,9 @@ public class McpWeatherService {
     @Autowired
     private McpSyncServer mcpSyncServer;
 
+    @Autowired
+    private RestClient restClient;
+
     @Value("${weather.api.base-url}")
     private String baseUrl;
 
@@ -38,8 +41,7 @@ public class McpWeatherService {
             @McpToolParam(description = "The location longitude") double longitude) {
         generateChangesForTest();
 
-        return RestClient.create()
-                .get()
+        return restClient.get()
                 .uri(baseUrl + "/v1/forecast?latitude={latitude}&longitude={longitude}&current=temperature_2m",
                         latitude, longitude)
                 .retrieve()

@@ -28,6 +28,7 @@ import static org.awaitility.Awaitility.await;
 public class Asserts {
     public static Duration defaultTimeOut = Duration.ofSeconds(10);
     public static Duration defaultPollInterval = Duration.ofMillis(10);
+    private static final LaneLocal<Duration> LANE_TIME_OUT = new LaneLocal<>(() -> null);
     private static final Pattern FLAG = Pattern.compile("\\?([\\S]+)(?:[\\s\\n]([\\S\\s]*))?");
     private static final Map<String, BiConsumer<String, String>> CONSUMER_BY_FLAG = Collections.synchronizedMap(new LinkedHashMap<>());
 
@@ -338,23 +339,51 @@ public class Asserts {
     // ↓ Utils ↓
 
     public static void awaitUntilAsserted(ThrowingRunnable runnable) {
-        awaitUntilAsserted(runnable, defaultTimeOut);
+        awaitUntilAsserted(runnable, timeOut());
     }
 
     public static void awaitUntilAsserted(ThrowingRunnable runnable, Duration timeOut) {
-        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).atMost(timeOut).untilAsserted(runnable);
+        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).atMost(timeOut).untilAsserted(Lane.wrapThrowing(runnable));
     }
 
     public static void awaitDuring(ThrowingRunnable runnable, Duration timeOut) {
-        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).during(timeOut).atMost(timeOut.plusMillis(500)).untilAsserted(runnable);
+        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).during(timeOut).atMost(timeOut.plusMillis(500)).untilAsserted(Lane.wrapThrowing(runnable));
     }
 
     public static void awaitUntil(Callable<Boolean> callable) {
-        awaitUntil(callable, defaultTimeOut);
+        awaitUntil(callable, timeOut());
     }
 
     public static void awaitUntil(Callable<Boolean> callable, Duration timeOut) {
-        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).atMost(timeOut).until(callable);
+        await().pollDelay(Duration.ZERO).pollInterval(defaultPollInterval).atMost(timeOut).until(Lane.wrapCallable(callable));
+    }
+
+    /**
+     * Runs with another default timeout, without affecting the scenarios running in the other lanes.
+     */
+    public static void withDefaultTimeOut(Duration timeOut, Runnable runnable) {
+        if (Lane.isParallel()) {
+            Duration previous = LANE_TIME_OUT.get();
+            LANE_TIME_OUT.set(timeOut);
+            try {
+                runnable.run();
+            } finally {
+                LANE_TIME_OUT.set(previous);
+            }
+        } else {
+            Duration previous = defaultTimeOut;
+            defaultTimeOut = timeOut;
+            try {
+                runnable.run();
+            } finally {
+                defaultTimeOut = previous;
+            }
+        }
+    }
+
+    private static Duration timeOut() {
+        Duration laneTimeOut = LANE_TIME_OUT.get();
+        return laneTimeOut != null ? laneTimeOut : defaultTimeOut;
     }
 
     public static <T extends Throwable> void threwException(Executable runnable, Class<T> expectedException) {

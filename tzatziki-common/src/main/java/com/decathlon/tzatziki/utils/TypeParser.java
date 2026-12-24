@@ -34,7 +34,7 @@ public class TypeParser {
         return defaultPackage;
     }
 
-    public static void setDefaultPackage(String defaultPackage) {
+    public static synchronized void setDefaultPackage(String defaultPackage) {
         KNOWN_TYPES.clear();
         allClasses = null;
         TypeParser.defaultPackage = defaultPackage;

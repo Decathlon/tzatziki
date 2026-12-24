@@ -415,13 +415,19 @@ Feature: to interact with a kafka broker using plain kafka clients (no Spring de
     Then the offset-mgr-topic topic contains 1 json message
 
   Scenario: disabling and re-enabling offset manager controls offset behavior
-    When this json message is published on the offset-mgr-topic topic:
+    When this json message is published on the offset-toggle-topic topic:
+      """yml
+      id: 1
+      name: first-scenario-msg
+      """
+    And we seek to the end of the offset-toggle-topic topic
+    And this json message is published on the offset-toggle-topic topic:
       """yml
       id: 2
       name: second-scenario-msg
       """
     Given that we disable kafka offset manager
-    Then from the beginning the offset-mgr-topic topic contains a json message:
+    Then from the beginning the offset-toggle-topic topic contains a json message:
       """yml
       - id: 1
         name: first-scenario-msg
@@ -429,7 +435,7 @@ Feature: to interact with a kafka broker using plain kafka clients (no Spring de
         name: second-scenario-msg
       """
     Given that we enable kafka offset manager
-    Then the offset-mgr-topic topic contains 1 json message
+    Then the offset-toggle-topic topic contains 1 json message
 
   Scenario: we can publish an avro message with float and double fields
     Given this avro schema:

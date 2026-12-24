@@ -9,6 +9,7 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.admin.model.ServeEventQuery;
 import com.github.tomakehurst.wiremock.client.*;
 import com.github.tomakehurst.wiremock.common.Urls;
+import com.github.tomakehurst.wiremock.core.Options;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.github.tomakehurst.wiremock.extension.Extensions;
 import com.github.tomakehurst.wiremock.http.RequestMethod;
@@ -37,6 +38,7 @@ import java.io.IOException;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.stream.Collectors;
@@ -70,13 +72,15 @@ public class HttpSteps {
 
     public static final String STATUS = "([A-Z_]+[A-Z]|\\d+|[A-Z_]+_\\d+)";
     public static final WireMockServer wireMockServer = new WireMockServer(
-            createWireMockConfiguration());
+            createWireMockConfiguration(Lane.NONE));
     private boolean doNotAllowUnhandledRequests = true;
     private final Set<RequestPatternBuilder> allowedUnhandledRequests = new HashSet<>();
     private final Map<String, List<Pair<String, String>>> headersByUsername = new LinkedHashMap<>();
     private UnaryOperator<String> relativeUrlRewriter = UnaryOperator.identity();
     public static final Set<String> MOCKED_PATHS = new LinkedHashSet<>();
     public static Integer localPort;
+    private static final List<WireMockServer> LANE_SERVERS = new ArrayList<>();
+    private static final LaneLocal<Set<String>> LANE_MOCKED_PATHS = new LaneLocal<>(ConcurrentHashMap::newKeySet);
     public static boolean resetMocksBetweenTests = true;
     private static final PlainTextStubNotMatchedRenderer notMatchedRenderer = new PlainTextStubNotMatchedRenderer(Extensions.NONE);
 
@@ -87,6 +91,14 @@ public class HttpSteps {
         wireMockServer.start();
         configureFor("localhost", wireMockServer.port());
         localPort = wireMockServer.port();
+        if (Lane.isParallel()) {
+            for (int lane = 1; lane <= Lane.count(); lane++) {
+                WireMockServer laneServer = new WireMockServer(createWireMockConfiguration(lane));
+                laneServer.start();
+                LANE_SERVERS.add(laneServer);
+            }
+            LaneProxySelector.install();
+        }
     }
 
 
@@ -97,19 +109,41 @@ public class HttpSteps {
 
     }
 
-    private static WireMockConfiguration createWireMockConfiguration() {
+    private static WireMockConfiguration createWireMockConfiguration(int lane) {
         WireMockConfiguration config = WireMockConfiguration.wireMockConfig()
                 .useChunkedTransferEncoding(BODY_FILE) // Don't use chunked transfer encoding for our mocked responses, preserving backward compatibility with MockServer behavior
                 .globalTemplating(true)
                 .extensions(new UrlPatternTransformer())
                 .extensions(new ContentTypeTransformer())
                 .extensions(new SplitHelperProviderExtension())
-                .extensions(new CustomCallbackTransformer())
+                .extensions(new CustomCallbackTransformer(lane))
                 .extensions(new JettyRequestLimitHttpServerFactory());
 
-        config.port(HttpConfigurationProperties.getPortProperty());
+        config.port(lane == Lane.NONE ? HttpConfigurationProperties.getPortProperty() : Options.DYNAMIC_PORT);
 
         return config;
+    }
+
+    /**
+     * the server holding the mocks of the current scenario
+     */
+    public static WireMockServer wireMockServer() {
+        return Lane.isBound() ? LANE_SERVERS.get(Lane.current() - 1) : wireMockServer;
+    }
+
+    public static List<WireMockServer> allWireMockServers() {
+        return Stream.concat(Stream.of(wireMockServer), LANE_SERVERS.stream()).toList();
+    }
+
+    /**
+     * the hosts mocked by the current scenario
+     */
+    public static Set<String> mockedPaths() {
+        return Lane.isBound() ? LANE_MOCKED_PATHS.get() : MOCKED_PATHS;
+    }
+
+    public static boolean isMockedInAnyLane(String host) {
+        return LANE_MOCKED_PATHS.all().stream().anyMatch(paths -> paths.contains(host));
     }
 
 
@@ -125,6 +159,9 @@ public class HttpSteps {
 
     @Before(order = -1) // just for this instance to be created
     public void before() {
+        if (Lane.isBound()) {
+            configureFor("localhost", wireMockServer().port());
+        }
         if (resetMocksBetweenTests) {
             HttpUtils.reset();
             OAuth2ClientCredentialsStore.reset();
@@ -286,7 +323,7 @@ public class HttpSteps {
                 // If this is the last response and last consumption, do not transition to a new state
                 nextStateName = responseIndex == interaction.response.size() && consumptionIndex == response.consumptions ? null : nextStateName;
                 MappingBuilder request = getRequest(interaction, response, match(mocked), scenarioName, stateName, nextStateName, comparison);
-                wireMockServer.stubFor(request);
+                wireMockServer().stubFor(request);
             }
         }
     }
@@ -316,7 +353,8 @@ public class HttpSteps {
     public void call(Guard guard, String user, Method method, String path) {
         guard.in(objects, () -> {
             try {
-                objects.add("_response", Response.fromResponse(as(user).request(method.name(), rewrite(target(objects.resolve(path))))));
+                String url = rewrite(target(objects.resolve(path)));
+                objects.add("_response", Response.fromResponse(as(user, url).request(method.name(), url)));
             } catch (Exception e) {
                 throw new AssertionError(e.getMessage(), e);
             }
@@ -439,7 +477,7 @@ public class HttpSteps {
     }
 
     private List<ServeEvent> getServeEvents(RequestPatternBuilder requestPatternBuilder) {
-        Stream<ServeEvent> stream = wireMockServer.getAllServeEvents().stream();
+        Stream<ServeEvent> stream = wireMockServer().getAllServeEvents().stream();
         return stream
                 .filter(serveEvent -> requestPatternBuilder == null ||
                         RequestPattern.thatMatch(requestPatternBuilder.build()).test(serveEvent.getRequest()))
@@ -449,13 +487,13 @@ public class HttpSteps {
 
     private VerificationException verificationExceptionForNearMisses(
             RequestPatternBuilder requestPatternBuilder, RequestPattern requestPattern) {
-        List<NearMiss> nearMisses = wireMockServer.findAllNearMissesFor(requestPatternBuilder);
+        List<NearMiss> nearMisses = wireMockServer().findAllNearMissesFor(requestPatternBuilder);
         if (!nearMisses.isEmpty()) {
             Diff diff = new Diff(requestPattern, nearMisses.get(0).getRequest());
             return VerificationException.forUnmatchedRequestPattern(diff);
         }
 
-        return new VerificationException(requestPattern, wireMockServer.findAll(allRequests()));
+        return new VerificationException(requestPattern, wireMockServer().findAll(allRequests()));
     }
 
     @Then(THAT + GUARD + "the interactions? on " + QUOTED_CONTENT + " (?:were|was)" + COMPARING_WITH + ":$")
@@ -580,33 +618,38 @@ public class HttpSteps {
     @After
     public void after() {
         if (doNotAllowUnhandledRequests) {
-            List<ServeEvent> unhandledRequests = wireMockServer.getServeEvents(ServeEventQuery.ALL_UNMATCHED).getRequests();
+            List<ServeEvent> unhandledRequests = wireMockServer().getServeEvents(ServeEventQuery.ALL_UNMATCHED).getRequests();
             List<ServeEvent> forbiddenUnhandledRequests = unhandledRequests.stream().filter(serveEvent -> allowedUnhandledRequests.stream().noneMatch(allowedUnhandledRequest -> RequestPattern.thatMatch(allowedUnhandledRequest.build()).test(serveEvent.getRequest()))).toList();
             withFailMessage(() -> assertThat(forbiddenUnhandledRequests).isEmpty(), () -> "\nThere are unhandled requests:\n" +
-                    forbiddenUnhandledRequests.stream().map(serveEvent -> notMatchedRenderer.render(wireMockServer, serveEvent).getBody()).collect(Collectors.joining()));
+                    forbiddenUnhandledRequests.stream().map(serveEvent -> notMatchedRenderer.render(wireMockServer(), serveEvent).getBody()).collect(Collectors.joining()));
         }
     }
 
 
     public static void assertHasReceived(RequestPatternBuilder requestPatternBuilder, Integer count) {
         if (count == null) {
-            wireMockServer.verify(new CountMatchingStrategy(CountMatchingStrategy.GREATER_THAN_OR_EQUAL, 1), requestPatternBuilder);
+            wireMockServer().verify(new CountMatchingStrategy(CountMatchingStrategy.GREATER_THAN_OR_EQUAL, 1), requestPatternBuilder);
         } else {
-            wireMockServer.verify(count, requestPatternBuilder);
+            wireMockServer().verify(count, requestPatternBuilder);
         }
 
     }
 
     public void send(String user, String path, Request request) {
         try {
-            objects.add("_response", Response.fromResponse(request.send(as(user), rewrite(target(objects.resolve(path))), objects)));
+            String url = rewrite(target(objects.resolve(path)));
+            objects.add("_response", Response.fromResponse(request.send(as(user, url), url, objects)));
         } catch (Exception e) {
             throw new AssertionError(e.getMessage(), e);
         }
     }
 
-    private RequestSpecification as(String user) {
+    private RequestSpecification as(String user, String url) {
         RequestSpecification request = given();
+        if (Lane.isBound() && !url.startsWith(HttpUtils.url() + "/")) {
+            // tells the application which scenario is calling
+            request = request.header(Lane.HEADER, String.valueOf(Lane.current()));
+        }
         user = user != null ? user.trim() : null;
         if (headersByUsername.containsKey(user)) {
             for (Pair<String, String> header : headersByUsername.get(user)) {

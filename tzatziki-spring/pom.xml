@@ -100,8 +100,42 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>context-propagation</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-cache</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-quartz</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy-agent</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.lettuce</groupId>
+            <artifactId>lettuce-core</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.junit.platform</groupId>
@@ -114,4 +148,65 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/SpringParallelTest.java</exclude>
+                                <exclude>**/PlainSpringParallelTest.java</exclude>
+                                <exclude>**/LaneSchedulingParallelTest.java</exclude>
+                                <exclude>**/LanePoolsParallelTest.java</exclude>
+                                <exclude>**/LaneBeanPostProcessorParallelTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- in its own JVM, since the number of lanes is set once and for all -->
+                        <id>parallel-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/SpringParallelTest.java</include>
+                                <include>**/PlainSpringParallelTest.java</include>
+                                <include>**/LaneSchedulingParallelTest.java</include>
+                                <include>**/LanePoolsParallelTest.java</include>
+                                <include>**/LaneBeanPostProcessorParallelTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+                                <tzatziki.parallel.beans>visitor,beanOfAnotherApplication</tzatziki.parallel.beans>
+                                <expectedServer>TomcatWebServer</expectedServer>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- the same scenarios with a WebFlux server -->
+                        <id>parallel-webflux-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/SpringParallelTest.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <tzatziki.parallel.lanes>4</tzatziki.parallel.lanes>
+                                <tzatziki.parallel.beans>visitor</tzatziki.parallel.beans>
+                                <spring.main.web-application-type>reactive</spring.main.web-application-type>
+                                <expectedServer>NettyWebServer</expectedServer>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>

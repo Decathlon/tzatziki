@@ -1,19 +1,27 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.Lane;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.utils.Methods;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.avro.generic.GenericRecord;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.support.SendResult;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
@@ -26,9 +34,9 @@ import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
 @Slf4j
 public class SpringKafkaBackend implements KafkaBackend {
 
-    private static final Map<String, List<Consumer<Object, Object>>> avroJacksonConsumers = new LinkedHashMap<>();
-    private static final Map<String, Consumer<?, GenericRecord>> avroConsumers = new LinkedHashMap<>();
-    private static final Map<String, Consumer<String, String>> jsonConsumers = new LinkedHashMap<>();
+    private static final LaneLocal<Map<String, List<Consumer<Object, Object>>>> avroJacksonConsumers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, Consumer<?, GenericRecord>>> avroConsumers = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, Consumer<String, String>>> jsonConsumers = new LaneLocal<>(ConcurrentHashMap::new);
 
     private final KafkaTemplate<GenericRecord, GenericRecord> avroKeyMessageKafkaTemplate;
     private final KafkaTemplate<String, GenericRecord> avroKafkaTemplate;
@@ -36,6 +44,7 @@ public class SpringKafkaBackend implements KafkaBackend {
     private final List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories;
     private final List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories;
     private final List<ConsumerFactory<String, String>> jsonConsumerFactories;
+    private final KafkaListenerEndpointRegistry listeners;
 
     public SpringKafkaBackend(
             KafkaTemplate<GenericRecord, GenericRecord> avroKeyMessageKafkaTemplate,
@@ -43,13 +52,15 @@ public class SpringKafkaBackend implements KafkaBackend {
             KafkaTemplate<String, String> jsonKafkaTemplate,
             List<ConsumerFactory<Object, Object>> avroJacksonConsumerFactories,
             List<ConsumerFactory<String, GenericRecord>> avroConsumerFactories,
-            List<ConsumerFactory<String, String>> jsonConsumerFactories) {
+            List<ConsumerFactory<String, String>> jsonConsumerFactories,
+            KafkaListenerEndpointRegistry listeners) {
         this.avroKeyMessageKafkaTemplate = avroKeyMessageKafkaTemplate;
         this.avroKafkaTemplate = avroKafkaTemplate;
         this.jsonKafkaTemplate = jsonKafkaTemplate;
         this.avroJacksonConsumerFactories = avroJacksonConsumerFactories;
         this.avroConsumerFactories = avroConsumerFactories;
         this.jsonConsumerFactories = jsonConsumerFactories;
+        this.listeners = listeners;
     }
 
     // ===== Producing =====
@@ -91,8 +102,8 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (avroConsumerFactories.isEmpty()) {
             return null;
         }
-        return (Consumer<String, GenericRecord>) avroConsumers.computeIfAbsent(topic,
-                t -> avroConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_avro_" + t, ""));
+        return (Consumer<String, GenericRecord>) avroConsumers.get().computeIfAbsent(topic,
+                t -> avroConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_avro_" + t, null, "", withoutFetchDelay()));
     }
 
     @Override
@@ -100,8 +111,8 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (jsonConsumerFactories.isEmpty()) {
             return null;
         }
-        return jsonConsumers.computeIfAbsent(topic,
-                t -> jsonConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_json_" + t, ""));
+        return jsonConsumers.get().computeIfAbsent(topic,
+                t -> jsonConsumerFactories.get(0).createConsumer(UUID.randomUUID() + "_json_" + t, null, "", withoutFetchDelay()));
     }
 
     @Override
@@ -116,8 +127,8 @@ public class SpringKafkaBackend implements KafkaBackend {
         if (avroJacksonConsumerFactories == null || avroJacksonConsumerFactories.isEmpty()) {
             return Collections.emptyList();
         }
-        return avroJacksonConsumers.computeIfAbsent(topic, t -> avroJacksonConsumerFactories.stream()
-                .map(factory -> factory.createConsumer(UUID.randomUUID() + "_avro_jackson_" + t, ""))
+        return avroJacksonConsumers.get().computeIfAbsent(topic, t -> avroJacksonConsumerFactories.stream()
+                .map(factory -> factory.createConsumer(UUID.randomUUID() + "_avro_jackson_" + t, null, "", withoutFetchDelay()))
                 .toList());
     }
 
@@ -126,6 +137,13 @@ public class SpringKafkaBackend implements KafkaBackend {
     @Override
     public void beforeScenario(Set<String> topicsToAutoSeek) {
         KafkaInterceptor.before();
+        if (Lane.isParallel()) {
+            KafkaInterceptor.offsets().putAll(LaneBrokers.endOffsets());
+            // otherwise the first poll would return what the previous scenario of the lane didn't read
+            Stream.of(jsonConsumers.get().values(), avroConsumers.get().values(), avroJacksonConsumers.get().values().stream().flatMap(List::stream).toList())
+                    .flatMap(Collection::stream)
+                    .forEach(Consumer::unsubscribe);
+        }
         topicsToAutoSeek.forEach(topic -> getAllConsumers(topic).forEach(consumer -> {
             Map<String, List<PartitionInfo>> partitionsByTopic = consumer.listTopics();
             if (partitionsByTopic.containsKey(topic)) {
@@ -209,6 +227,35 @@ public class SpringKafkaBackend implements KafkaBackend {
         KafkaInterceptor.enable();
     }
 
+    @Override
+    public Runnable stopConsumersOf(String groupId) {
+        if (listeners == null) {
+            return KafkaBackend.super.stopConsumersOf(groupId);
+        }
+        List<? extends MessageListenerContainer> stopped = listeners.getAllListenerContainers().stream()
+                .filter(container -> groupId.equals(container.getGroupId()))
+                .flatMap(SpringKafkaBackend::consumersOf)
+                .filter(MessageListenerContainer::isRunning)
+                .toList();
+        CompletableFuture.allOf(stopped.stream()
+                .map(container -> CompletableFuture.runAsync(container::stop))
+                .toArray(CompletableFuture[]::new)).join();
+        return () -> stopped.forEach(MessageListenerContainer::start);
+    }
+
+    /**
+     * The other lanes are still using their own consumers of the same container.
+     */
+    private static Stream<? extends MessageListenerContainer> consumersOf(MessageListenerContainer container) {
+        if (container instanceof ConcurrentMessageListenerContainer<?, ?> concurrentContainer) {
+            List<? extends MessageListenerContainer> consumers = concurrentContainer.getContainers();
+            return IntStream.range(0, consumers.size())
+                    .filter(index -> !Lane.isParallel() || LaneConsumers.laneOfChildContainer(index) == Lane.current())
+                    .mapToObj(consumers::get);
+        }
+        return Stream.of(container);
+    }
+
     // ===== Admin =====
 
     @Override
@@ -226,11 +273,11 @@ public class SpringKafkaBackend implements KafkaBackend {
     // ===== "consumed from" lifecycle (Spring-only) =====
 
     public static void beforePublishForConsumption(boolean successfully) {
-        KafkaInterceptor.awaitForSuccessfullOnly = successfully;
+        KafkaInterceptor.awaitForSuccessfulOnly(successfully);
     }
 
     public void afterPublishForConsumption(List<RecordMetadata> results) {
-        results.parallelStream().forEach(metadata -> {
+        results.forEach(metadata -> {
             awaitUntil(() -> KafkaInterceptor.isProcessed(metadata.toString()));
             KafkaInterceptor.removeProcessed(metadata.toString());
         });
@@ -238,10 +285,21 @@ public class SpringKafkaBackend implements KafkaBackend {
     }
 
     public static void afterPublishForConsumptionCleanup() {
-        KafkaInterceptor.awaitForSuccessfullOnly = false;
+        KafkaInterceptor.awaitForSuccessfulOnly(false);
     }
 
     // ===== Private helpers =====
+
+    /**
+     * The factories are the ones of the application: when they are tuned to fetch large batches,
+     * the broker would hold back the few messages of a scenario until fetch.max.wait.ms.
+     */
+    private static Properties withoutFetchDelay() {
+        Properties properties = new Properties();
+        properties.setProperty(ConsumerConfig.FETCH_MIN_BYTES_CONFIG, "1");
+        properties.setProperty(ConsumerConfig.FETCH_MAX_WAIT_MS_CONFIG, "10");
+        return properties;
+    }
 
     private <K, V> SendResult<K, V> blockingSend(KafkaTemplate<K, V> kafkaTemplate, ProducerRecord<K, V> producerRecord) {
         if (kafkaTemplate == null) {

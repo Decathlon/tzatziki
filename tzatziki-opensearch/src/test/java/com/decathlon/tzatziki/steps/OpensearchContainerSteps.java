@@ -12,6 +12,10 @@ public class OpensearchContainerSteps {
 
     @Before(order = -1)
     public void startOpenSearchContainer() {
+        start();
+    }
+
+    private static synchronized void start() {
         if (opensearch == null) {
             opensearch = new OpenSearchContainer<>(DockerImageName.parse("opensearchproject/opensearch:2.11.0"))
                     .withEnv("action.auto_create_index", "false");

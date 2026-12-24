@@ -28,8 +28,8 @@ public class DatabaseSteps extends DatabaseConfiguration {
 
     public static final String TABLE_PATTERN = "([^ ]+)";
 
-    private static final List<DataSource> registeredDataSources = new ArrayList<>();
-    private static DbBackend backend;
+    private static final LaneLocal<List<DataSource>> REGISTERED_DATA_SOURCES = new LaneLocal<>(ArrayList::new);
+    private static final LaneLocal<DbBackend> BACKEND = new LaneLocal<>(() -> null);
     private final AtomicBoolean disableTriggers = new AtomicBoolean(true);
 
     private final ObjectSteps objects;
@@ -47,24 +47,24 @@ public class DatabaseSteps extends DatabaseConfiguration {
      * Additional data sources can then be added with {@link #registerDataSource}.
      */
     public static void registerBackend(DbBackend dbBackend, List<DataSource> dataSources) {
-        registeredDataSources.clear();
+        REGISTERED_DATA_SOURCES.get().clear();
         dataSources.forEach(DatabaseSteps::registerDataSource);
-        backend = dbBackend;
+        BACKEND.set(dbBackend);
     }
 
     /**
      * Get the currently registered backend. Returns null if none registered.
      */
     public static DbBackend getBackend() {
-        return backend;
+        return BACKEND.get();
     }
 
     /**
      * Register a DataSource to be managed by DatabaseSteps (cleaned on @Before, triggers managed).
      */
     public static void registerDataSource(DataSource dataSource) {
-        if (!registeredDataSources.contains(dataSource)) {
-            registeredDataSources.add(dataSource);
+        if (!REGISTERED_DATA_SOURCES.get().contains(dataSource)) {
+            REGISTERED_DATA_SOURCES.get().add(dataSource);
         }
     }
 
@@ -72,12 +72,12 @@ public class DatabaseSteps extends DatabaseConfiguration {
      * Clear all registered data sources (for test isolation).
      */
     public static void clearDataSources() {
-        registeredDataSources.clear();
-        backend = null;
+        REGISTERED_DATA_SOURCES.get().clear();
+        BACKEND.set(null);
     }
 
     public static List<DataSource> getRegisteredDataSources() {
-        return List.copyOf(registeredDataSources);
+        return List.copyOf(REGISTERED_DATA_SOURCES.get());
     }
 
     @Before(order = 100)
@@ -91,6 +91,7 @@ public class DatabaseSteps extends DatabaseConfiguration {
     }
 
     private static DbBackend requireBackend() {
+        DbBackend backend = getBackend();
         if (backend != null) return backend;
         List<DataSource> dataSources = getRegisteredDataSources();
         if (dataSources.isEmpty()) {

@@ -11,14 +11,25 @@ import java.util.function.Function;
 @Slf4j
 public class CustomCallbackTransformer implements ResponseTransformerV2 {
 
+    private final int lane;
+
+    public CustomCallbackTransformer() {
+        this(Lane.NONE);
+    }
+
+    public CustomCallbackTransformer(int lane) {
+        this.lane = lane;
+    }
+
     @Override
     public Response transform(Response response, ServeEvent serveEvent) {
         Parameters parameters = serveEvent.getTransformerParameters();
         if (parameters.get("callback") != null && parameters.get("callback") instanceof Function callbackFunction) {
             @SuppressWarnings("unchecked")
             Function<Interaction.Request, Interaction.Response> typedCallback = (Function<Interaction.Request, Interaction.Response>) callbackFunction;
-            Interaction.Response transformedResponse = typedCallback.apply(Interaction.Request.fromLoggedRequest(serveEvent.getRequest()));
-            return transformedResponse.toWiremockResponse();
+            try (Lane.Binding ignored = Lane.bind(lane)) {
+                return typedCallback.apply(Interaction.Request.fromLoggedRequest(serveEvent.getRequest())).toWiremockResponse();
+            }
         }
         log.warn("No callback function provided or invalid type. Response will not be transformed.");
         return response;

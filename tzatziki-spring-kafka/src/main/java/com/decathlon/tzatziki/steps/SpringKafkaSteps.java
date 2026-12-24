@@ -1,5 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
+import com.decathlon.tzatziki.kafka.LaneBrokers;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.kafka.KafkaInterceptor;
 import com.decathlon.tzatziki.kafka.SpringKafkaBackend;
 import com.decathlon.tzatziki.utils.Guard;
@@ -15,20 +17,23 @@ import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.GroupListing;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.junit.jupiter.api.Assertions;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.EmbeddedKafkaKraftBroker;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
 import static com.decathlon.tzatziki.utils.Guard.GUARD;
 import static com.decathlon.tzatziki.utils.Patterns.*;
-import static com.decathlon.tzatziki.utils.Unchecked.unchecked;
 
 /**
  * Spring-specific Kafka step definitions.
@@ -47,8 +52,9 @@ public class SpringKafkaSteps {
     public static final String SCHEMA_REGISTRY_URL = "mock://tzatziki-kafka-steps-scope";
 
     private static final EmbeddedKafkaBroker embeddedKafka = new EmbeddedKafkaKraftBroker(1, 1);
-    private static final Set<String> checkedTopics = new LinkedHashSet<>();
-    private static final Map<String, Semaphore> semaphoreByTopic = new LinkedHashMap<>();
+    private static final Set<String> uncheckedTopics = ConcurrentHashMap.newKeySet();
+    private static final LaneLocal<Set<String>> checkedTopics = new LaneLocal<>(ConcurrentHashMap::newKeySet);
+    private static final LaneLocal<Map<String, Semaphore>> semaphoreByTopic = new LaneLocal<>(ConcurrentHashMap::new);
     private static boolean isStarted;
 
     private final KafkaSteps kafkaSteps;
@@ -63,7 +69,8 @@ public class SpringKafkaSteps {
             @Nullable KafkaTemplate<String, String> jsonKafkaTemplate,
             Optional<List<ConsumerFactory<Object, Object>>> avroJacksonConsumerFactories,
             Optional<List<ConsumerFactory<String, GenericRecord>>> avroConsumerFactories,
-            Optional<List<ConsumerFactory<String, String>>> jsonConsumerFactories) {
+            Optional<List<ConsumerFactory<String, String>>> jsonConsumerFactories,
+            @Nullable KafkaListenerEndpointRegistry listeners) {
         this.kafkaSteps = kafkaSteps;
         this.objects = objects;
         this.springKafkaBackend = new SpringKafkaBackend(
@@ -72,27 +79,33 @@ public class SpringKafkaSteps {
                 jsonKafkaTemplate,
                 avroJacksonConsumerFactories.orElse(new ArrayList<>()),
                 avroConsumerFactories.orElse(new ArrayList<>()),
-                jsonConsumerFactories.orElse(new ArrayList<>()));
+                jsonConsumerFactories.orElse(new ArrayList<>()),
+                listeners);
     }
 
     // ========== Embedded Kafka lifecycle ==========
 
     public static synchronized void start() {
-        start(null);
+        start(Map.of());
     }
 
     public static synchronized void start(Map<String, String> properties) {
         if (!isStarted) {
             isStarted = true;
+            Map<String, String> brokerProperties = new HashMap<>();
+            // lets the listeners of a group join it together, otherwise each of them has to wait for the next heartbeat of the others
+            brokerProperties.put("group.initial.rebalance.delay.ms", "100");
             if (properties != null) {
-                embeddedKafka.brokerProperties(properties);
+                brokerProperties.putAll(properties);
             }
+            embeddedKafka.brokerProperties(brokerProperties);
+            LaneBrokers.setBrokerProperties(brokerProperties);
             embeddedKafka.afterPropertiesSet();
         }
     }
 
     public static String bootstrapServers() {
-        return embeddedKafka.getBrokersAsString();
+        return LaneBrokers.of(embeddedKafka.getBrokersAsString());
     }
 
     public static String schemaRegistryUrl() {
@@ -104,7 +117,7 @@ public class SpringKafkaSteps {
      * "consumed from" step on the given topic.
      */
     public static void doNotWaitForMembersOn(String topic) {
-        checkedTopics.add(topic);
+        uncheckedTopics.add(topic);
     }
 
     /**
@@ -112,24 +125,25 @@ public class SpringKafkaSteps {
      * completed its initial member check for the given topic.
      */
     public static boolean isTopicChecked(String topic) {
-        return checkedTopics.contains(topic);
+        return uncheckedTopics.contains(topic) || checkedTopics.get().contains(topic);
     }
 
     public static void registerSemaphore(String topic, Semaphore semaphore) {
-        semaphoreByTopic.put(topic, semaphore);
+        semaphoreByTopic.get().put(topic, semaphore);
     }
 
     public static boolean hasSemaphore(String topic) {
-        return semaphoreByTopic.containsKey(topic);
+        return semaphoreByTopic.get().containsKey(topic);
     }
 
     public static Semaphore removeSemaphore(String topic) {
-        return semaphoreByTopic.remove(topic);
+        return semaphoreByTopic.get().remove(topic);
     }
 
     // ========== Backend registration ==========
 
-    @Before(order = Integer.MIN_VALUE)
+    // right after the lane has been acquired
+    @Before(order = Integer.MIN_VALUE + 1)
     public void registerBackend() {
         KafkaSteps.setBackend(springKafkaBackend);
     }
@@ -151,12 +165,9 @@ public class SpringKafkaSteps {
                         List<String> groupIds = admin.listGroups().all().get().stream().map(GroupListing::groupId).toList();
                         Map<String, KafkaFuture<ConsumerGroupDescription>> groupDescriptions = admin.describeConsumerGroups(groupIds).describedGroups();
                         return groupIds.stream()
-                                .anyMatch(groupId -> unchecked(() -> groupDescriptions.get(groupId).get())
-                                        .members().stream()
-                                        .anyMatch(member -> member.assignment().topicPartitions().stream()
-                                                .anyMatch(topicPartition -> topicPartition.topic().equals(topic))));
+                                .anyMatch(groupId -> isAssigned(groupDescriptions.get(groupId), topic));
                     });
-                    doNotWaitForMembersOn(topic);
+                    checkedTopics.get().add(topic);
                 }
             }
             SpringKafkaBackend.beforePublishForConsumption(successfully);
@@ -167,6 +178,21 @@ public class SpringKafkaSteps {
                 SpringKafkaBackend.afterPublishForConsumptionCleanup();
             }
         });
+    }
+
+    @SneakyThrows
+    static boolean isAssigned(KafkaFuture<ConsumerGroupDescription> group, String topic) {
+        try {
+            return group.get().members().stream()
+                    .flatMap(member -> member.assignment().topicPartitions().stream())
+                    .anyMatch(topicPartition -> topicPartition.topic().equals(topic));
+        } catch (ExecutionException e) {
+            // the group has been removed since it was listed
+            if (e.getCause() instanceof GroupIdNotFoundException) {
+                return false;
+            }
+            throw e;
+        }
     }
 
     @When(THAT + GUARD + "the " + VARIABLE_OR_TEMPLATE_PATTERN + " topic was just polled$")

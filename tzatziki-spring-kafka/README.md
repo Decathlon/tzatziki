@@ -218,6 +218,12 @@ or just a given amount of message:
 Then the users topic contains 3 users
 ```
 
+With `0`, the step fails if there is already a message on the topic, or if one arrives in the next 100 ms. To watch the topic
+for longer, use `during`:
+```gherkin
+Then during 1000ms the users topic contains 0 users
+```
+
 ### Assertion failure logging
 
 When an assertion fails (especially when using the `within` guard for retries), the library will automatically log 
@@ -271,6 +277,8 @@ You can set the current offset of a consumer directly with the following step:
 But if the current offset of user-group-id on the topic users-with-headers is 2
 ```
 
+The `@KafkaListener`s of this group are stopped while the offset is altered, then restarted.
+
 If you need to manually wait for a group-id to have a fully consumed a topic, you can do so with:
 
 ```gherkin
@@ -301,6 +309,20 @@ you will need to tell the library to seek through nonetheless. To do so, add thi
 ```java
 KafkaSteps.autoSeekTopics("<name of your topic>", ...);
 ```
+
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+each lane uses its own broker, and the application listens to all of them.
+
+- With an embedded broker, or a single external one, embedded brokers are started for the additional lanes.
+- To use your own, provide one per lane, separated by `;`:
+  `tzatziki.parallel.kafka.bootstrap-servers=localhost:9092;localhost:9093`
+- Each scenario only sees the messages published since it started, on all the topics.
+- For a consumer or a producer that is not created by Spring Kafka, use `LaneBrokers.of(bootstrapServers)`.
+- Pausing, stopping or seeking a listener applies to all the lanes: tag these scenarios with `@isolated`.
+- Kafka Streams, and `bootstrap.servers` hardcoded in a customizer, are not supported. A bean of type
+  `KafkaMessageListenerContainer` only listens to the first lane.
 
 # More examples
 

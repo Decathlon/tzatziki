@@ -4,8 +4,8 @@ import com.decathlon.tzatziki.utils.Mapper;
 import io.cucumber.java.DefaultParameterTransformer;
 
 import java.lang.reflect.Type;
-import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 import static com.decathlon.tzatziki.utils.Types.rawTypeOf;
@@ -13,7 +13,7 @@ import static com.decathlon.tzatziki.utils.Types.rawTypeOf;
 
 public class DynamicTransformers {
 
-    private static final Map<Type, Function<String, Object>> PARAMETER_TRANSFORMERS = new LinkedHashMap<>();
+    private static final Map<Type, Function<String, Object>> PARAMETER_TRANSFORMERS = new ConcurrentHashMap<>();
 
     @SuppressWarnings("unchecked")
     public static <E> void register(Class<E> type, Function<String, E> method) {

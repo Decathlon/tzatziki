@@ -1,15 +1,14 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.LaneLocal;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import static java.util.Collections.synchronizedMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Manages Kafka offsets between test scenarios to provide deterministic behavior.
@@ -21,23 +20,23 @@ import static java.util.Collections.synchronizedMap;
 @Slf4j
 public class KafkaOffsetManager {
 
-    private static final Map<TopicPartition, Long> PAST_OFFSETS = synchronizedMap(new LinkedHashMap<>());
+    private static final LaneLocal<Map<TopicPartition, Long>> PAST_OFFSETS = new LaneLocal<>(ConcurrentHashMap::new);
 
-    private static boolean enabled = true;
+    private static final LaneLocal<Boolean> ENABLED = new LaneLocal<>(() -> true);
 
     private KafkaOffsetManager() {
     }
 
     public static void enable() {
-        enabled = true;
+        ENABLED.set(true);
     }
 
     public static void disable() {
-        enabled = false;
+        ENABLED.set(false);
     }
 
     public static boolean isEnabled() {
-        return enabled;
+        return ENABLED.get();
     }
 
     /**
@@ -45,7 +44,7 @@ public class KafkaOffsetManager {
      * This is the baseline offset from which the current test's messages start.
      */
     public static long adjustedOffsetFor(TopicPartition topicPartition) {
-        long offset = enabled ? PAST_OFFSETS.getOrDefault(topicPartition, 0L) : 0L;
+        long offset = isEnabled() ? PAST_OFFSETS.get().getOrDefault(topicPartition, 0L) : 0L;
         if (offset > 0) {
             log.debug("adjusted offset for {} is {}", topicPartition, offset);
         }
@@ -89,7 +88,7 @@ public class KafkaOffsetManager {
         for (TopicPartition tp : partitions) {
             long position = consumer.position(tp);
             log.debug("setting offset of {} topic to {}", tp.topic(), position);
-            PAST_OFFSETS.put(tp, position);
+            PAST_OFFSETS.get().put(tp, position);
         }
     }
 

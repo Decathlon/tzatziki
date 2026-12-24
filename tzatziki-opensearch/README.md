@@ -110,6 +110,24 @@ Then if the user exists, the users index contains:
 
 The module automatically cleans up test indices after each test method, ensuring test isolation. System indices (those starting with `.`) are preserved.
 
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+the scenarios using the OpenSearch steps run one at a time, while the others keep running in parallel. If a scenario only
+uses OpenSearch through the application, tag it with `@isolated`.
+
+If your application reads the name of its indexes from its configuration, each lane can have its own indexes instead, and all
+the scenarios run in parallel:
+
+```properties
+tzatziki.parallel.opensearch.index-per-lane=true
+```
+
+The steps then add `-lane-<n>` to the name of the indexes. Make the application use the same name
+before each scenario, with `OpenSearchSteps.indexOf("containers")`. The property holding it has to be different for each lane,
+see `tzatziki.parallel.beans` in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental).
+More indexes means more shards on your test cluster: wait for the `yellow` status rather than `green`.
+
 ## Dependencies
 
 This module includes:

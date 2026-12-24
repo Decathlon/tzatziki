@@ -1,5 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
+import com.decathlon.tzatziki.utils.Lane;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.kafka.*;
 import com.decathlon.tzatziki.utils.Comparison;
 import com.decathlon.tzatziki.utils.Guard;
@@ -48,9 +50,14 @@ public class KafkaSteps {
 
     public static final String RECORD = "(json messages?|" + VARIABLE_PATTERN + ")";
 
+    private static final Duration POLL_TIMEOUT = Duration.ofSeconds(1);
+    private static final Duration NEXT_POLL_TIMEOUT = Duration.ofMillis(200);
+    private static final Duration NO_MESSAGE_POLL_TIMEOUT = Duration.ofMillis(100);
+
     private static final Set<String> topicsToAutoSeek = new LinkedHashSet<>();
 
-    private static volatile KafkaBackend backend;
+    private static volatile KafkaBackend defaultBackend;
+    private static final LaneLocal<KafkaBackend> BACKENDS = new LaneLocal<>(() -> null);
 
     private final ObjectSteps objects;
 
@@ -61,18 +68,24 @@ public class KafkaSteps {
     // ========== Backend management ==========
 
     public static KafkaBackend getBackend() {
-        if (backend == null) {
-            synchronized (KafkaSteps.class) {
-                if (backend == null) {
-                    backend = new PlainKafkaBackend();
-                }
-            }
+        KafkaBackend backend = BACKENDS.get();
+        if (backend != null) {
+            return backend;
         }
-        return backend;
+        synchronized (KafkaSteps.class) {
+            if (defaultBackend == null) {
+                defaultBackend = new PlainKafkaBackend();
+            }
+            return defaultBackend;
+        }
     }
 
     public static void setBackend(KafkaBackend newBackend) {
-        backend = newBackend;
+        if (Lane.isBound()) {
+            BACKENDS.set(newBackend);
+        } else {
+            defaultBackend = newBackend;
+        }
     }
 
     // ========== Static configuration ==========
@@ -93,9 +106,11 @@ public class KafkaSteps {
 
     @AfterAll
     public static void afterAll() {
-        if (backend != null) {
-            backend.cleanup();
-            backend = null;
+        BACKENDS.all().stream().filter(Objects::nonNull).forEach(KafkaBackend::cleanup);
+        BACKENDS.clear();
+        if (defaultBackend != null) {
+            defaultBackend.cleanup();
+            defaultBackend = null;
         }
     }
 
@@ -127,6 +142,15 @@ public class KafkaSteps {
 
     @Given(THAT + "the current offset of " + VARIABLE + " on the topic " + VARIABLE_OR_TEMPLATE_PATTERN + " is (\\d+)$")
     public void that_the_current_offset_the_groupid_on_topic_is(String groupId, String topic, long offset) throws Exception {
+        Runnable restartConsumers = getBackend().stopConsumersOf(groupId);
+        try {
+            setCurrentOffset(groupId, topic, offset);
+        } finally {
+            restartConsumers.run();
+        }
+    }
+
+    private void setCurrentOffset(String groupId, String topic, long offset) throws Exception {
         try (Admin admin = Admin.create(getBackend().adminProperties())) {
             admin.listConsumerGroupOffsets(groupId).partitionsToOffsetAndMetadata().get();
             TopicPartition topicPartition = new TopicPartition(objects.resolve(topic), 0);
@@ -134,9 +158,7 @@ public class KafkaSteps {
             int maxRetries = 5;
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
-                    Collection<MemberDescription> members = admin.describeConsumerGroups(List.of(groupId))
-                            .describedGroups().get(groupId).get().members();
-                    if (!members.isEmpty()) {
+                    if (!membersOf(groupId, admin).isEmpty()) {
                         removeMembersFromConsumerGroup(groupId, admin);
                     }
                     admin.alterConsumerGroupOffsets(groupId,
@@ -154,6 +176,18 @@ public class KafkaSteps {
                     }
                 }
             }
+        }
+    }
+
+    private static Collection<MemberDescription> membersOf(String groupId, Admin admin) throws Exception {
+        try {
+            return admin.describeConsumerGroups(List.of(groupId)).describedGroups().get(groupId).get().members();
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof GroupIdNotFoundException) {
+                // the group hasn't consumed anything yet, it will be created with the offset
+                return List.of();
+            }
+            throw e;
         }
     }
 
@@ -223,9 +257,10 @@ public class KafkaSteps {
                 }
                 consumer.commitSync();
             }
-            ConsumerRecords<?, ?> records = consumer.poll(Duration.ofSeconds(1));
-            List<Map<String, Object>> consumerRecords = KafkaRecordReader.consumerRecordsToMaps(records);
             List<Map<?, Object>> expectedRecords = KafkaRecordReader.asListOfRecordsWithHeaders(Mapper.read(objects.resolve(content)));
+            Map<TopicPartition, Long> positions = new HashMap<>();
+            topicPartitions.forEach(tp -> positions.put(tp, consumer.position(tp)));
+            List<Map<String, Object>> consumerRecords = toMaps(pollAtLeast(expectedRecords.size(), consumer));
             try {
                 comparison.compare(consumerRecords, expectedRecords);
             } catch (AssertionError e) {
@@ -233,6 +268,8 @@ public class KafkaSteps {
                         topic,
                         Mapper.toYaml(expectedRecords),
                         Mapper.toYaml(consumerRecords));
+                // the next attempt has to see these messages again, with the ones that were missing
+                positions.forEach(consumer::seek);
                 throw e;
             }
         });
@@ -252,17 +289,50 @@ public class KafkaSteps {
                 for (TopicPartition tp : topicPartitions) {
                     consumer.seek(tp, getBackend().consumerSeekOffset(tp));
                 }
-                ConsumerRecords<?, ?> records = consumer.poll(Duration.ofSeconds(1));
+                List<ConsumerRecords<?, ?>> records = amount == 0
+                        ? List.of(pollExpectingNothing(consumer, topicPartitions))
+                        : pollAtLeast(amount, consumer);
+                int count = records.stream().mapToInt(ConsumerRecords::count).sum();
                 try {
-                    assertThat(records.count()).isEqualTo(amount);
+                    assertThat(count).isEqualTo(amount);
                 } catch (AssertionError e) {
-                    List<Map<String, Object>> consumerRecords = KafkaRecordReader.consumerRecordsToMaps(records);
+                    List<Map<String, Object>> consumerRecords = toMaps(records);
                     log.error("Kafka assertion failed for topic '{}'. Expected {} messages but found {}. Actual messages:\n{}",
-                            topic, amount, records.count(), Mapper.toYaml(consumerRecords));
+                            topic, amount, count, Mapper.toYaml(consumerRecords));
                     throw e;
                 }
             }
         });
+    }
+
+    /**
+     * A poll returns as soon as there is something to read, which might only be a part of the expected messages.
+     */
+    private static List<ConsumerRecords<?, ?>> pollAtLeast(int amount, Consumer<?, ?> consumer) {
+        List<ConsumerRecords<?, ?>> polled = new ArrayList<>();
+        ConsumerRecords<?, ?> records = consumer.poll(POLL_TIMEOUT);
+        polled.add(records);
+        int count = records.count();
+        while (!records.isEmpty() && count < amount) {
+            records = consumer.poll(NEXT_POLL_TIMEOUT);
+            polled.add(records);
+            count += records.count();
+        }
+        return polled;
+    }
+
+    private static ConsumerRecords<?, ?> pollExpectingNothing(Consumer<?, ?> consumer, List<TopicPartition> topicPartitions) {
+        ConsumerRecords<?, ?> records = consumer.poll(NO_MESSAGE_POLL_TIMEOUT);
+        if (records.isEmpty() && consumer.endOffsets(topicPartitions).entrySet().stream()
+                .anyMatch(endOffset -> consumer.position(endOffset.getKey()) < endOffset.getValue())) {
+            // there are messages, the broker was just too slow to return them
+            return consumer.poll(POLL_TIMEOUT);
+        }
+        return records;
+    }
+
+    private static List<Map<String, Object>> toMaps(List<ConsumerRecords<?, ?>> polled) {
+        return polled.stream().flatMap(records -> KafkaRecordReader.consumerRecordsToMaps(records).stream()).toList();
     }
 
     // ========== Publishing ==========

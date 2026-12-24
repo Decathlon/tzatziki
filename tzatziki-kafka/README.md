@@ -288,6 +288,12 @@ Then the users topic contains 3 users
 Then the empty-topic topic contains 0 users
 ```
 
+With `0`, the step fails if there is already a message on the topic, or if one arrives in the next 100 ms. To watch the topic
+for longer, use `during`:
+```gherkin
+Then during 1000ms the empty-topic topic contains 0 users
+```
+
 **From beginning:**
 ```gherkin
 Then from the beginning the users topic contains a user:
@@ -351,6 +357,17 @@ When this json message is published on the {{topicName}} topic:
 The `KafkaOffsetManager` tracks topic offsets between test scenarios. Before each scenario, it records the current end offsets as the baseline. Assertions only see messages published during the current test.
 
 Call `KafkaSteps.autoSeekTopics("topic1", "topic2")` to automatically seek specified topics to end before each test.
+
+## Running the scenarios in parallel (experimental)
+
+Once enabled as described in [tzatziki-spring](../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental),
+provide one broker per lane, separated by `;`:
+
+```properties
+tzatziki.parallel.kafka.bootstrap-servers=localhost:9092;localhost:9093;localhost:9094;localhost:9095
+```
+
+Without it, or if a topic sets its own `bootstrap.servers`, the scenarios using Kafka run one at a time.
 
 ## Differences from tzatziki-spring-kafka
 

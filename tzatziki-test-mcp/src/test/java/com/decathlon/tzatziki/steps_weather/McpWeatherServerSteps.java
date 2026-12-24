@@ -1,5 +1,6 @@
 package com.decathlon.tzatziki.steps_weather;
 
+import com.decathlon.tzatziki.config.LaneRequestCustomizer;
 import com.decathlon.tzatziki.config.McpClientConfiguration;
 import com.decathlon.tzatziki.mcp.http.server.McpWeatherServer;
 import io.cucumber.java.Before;
@@ -27,8 +28,9 @@ public class McpWeatherServerSteps {
     @Before(order = -1)
     public void before() {
         McpClientConfiguration.setMcpClientTransport(HttpClientStreamableHttpTransport
-                .builder("http://localhost:" + serverPort).build());
-
+                .builder("http://localhost:" + serverPort)
+                .httpRequestCustomizer(new LaneRequestCustomizer())
+                .build());
     }
 
     public static class Initializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {

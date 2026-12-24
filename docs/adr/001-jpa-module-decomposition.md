@@ -203,3 +203,7 @@ Issues found while reviewing the three modules, and how they were addressed:
 Thread-safety hardening of static fields (`volatile`, `synchronized`, `CopyOnWriteArrayList`) was initially added and then
 reverted: scenarios share global static state and a single database, so these constructs gave no real guarantee. Steps
 and backends are not designed for parallel execution within a JVM.
+
+**Update:** `tzatziki-spring-jpa` can now run scenarios in parallel within a JVM (opt-in, experimental), by giving each of
+them its own state and its own clone of the database rather than by synchronizing the shared ones. See
+[tzatziki-spring](../../tzatziki-spring/README.md#running-the-scenarios-in-parallel-experimental).

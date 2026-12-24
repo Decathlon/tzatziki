@@ -430,6 +430,7 @@ Feature: to interact with a spring boot service having a persistence layer
       | 2  | Uma       | Thurman  | 2        | guests     | public                |
       | 3  | Jackie    | Chan     | 2        | guests     | public                |
     
+  @isolated
   Scenario: inserts go through the Spring Data repository when one exists for the entity
     Given that the visibility table will contain:
       | name    |

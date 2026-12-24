@@ -1,5 +1,7 @@
 package com.decathlon.tzatziki.kafka;
 
+import com.decathlon.tzatziki.utils.Lane;
+import com.decathlon.tzatziki.utils.LaneLocal;
 import com.decathlon.tzatziki.steps.SpringKafkaSteps;
 import com.decathlon.tzatziki.utils.Fields;
 import lombok.AllArgsConstructor;
@@ -18,15 +20,15 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.Semaphore;
-
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 
 import static com.decathlon.tzatziki.utils.Asserts.awaitUntil;
-import static java.util.Collections.synchronizedMap;
 import static java.util.Optional.ofNullable;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toMap;
@@ -38,20 +40,27 @@ import static java.util.stream.Collectors.toMap;
 @Slf4j
 public class KafkaInterceptor {
 
-    private static final Set<String> PROCESSED = new LinkedHashSet<>();
-    private static final Set<String> PROCESSING = new LinkedHashSet<>();
-    private static final Map<TopicPartition, Long> PAST_OFFSETS = synchronizedMap(new LinkedHashMap<>());
-    private static final Map<TopicPartition, Long> CURRENT_OFFSETS = synchronizedMap(new LinkedHashMap<>());
-    public static boolean awaitForSuccessfullOnly;
-
-    private static boolean enabled = true;
+    private static final LaneLocal<Set<String>> PROCESSED = new LaneLocal<>(ConcurrentHashMap::newKeySet);
+    private static final LaneLocal<Set<String>> PROCESSING = new LaneLocal<>(ConcurrentHashMap::newKeySet);
+    private static final LaneLocal<Map<TopicPartition, Long>> PAST_OFFSETS = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<TopicPartition, Long>> CURRENT_OFFSETS = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Boolean> AWAIT_FOR_SUCCESSFUL_ONLY = new LaneLocal<>(() -> false);
+    private static final LaneLocal<Boolean> ENABLED = new LaneLocal<>(() -> true);
 
     public static void enable() {
-        enabled = true;
+        ENABLED.set(true);
     }
 
     public static void disable() {
-        enabled = false;
+        ENABLED.set(false);
+    }
+
+    public static void awaitForSuccessfulOnly(boolean successfulOnly) {
+        AWAIT_FOR_SUCCESSFUL_ONLY.set(successfulOnly);
+    }
+
+    public static boolean isAwaitingForSuccessfulOnly() {
+        return AWAIT_FOR_SUCCESSFUL_ONLY.get();
     }
 
     @Around(value = "@annotation(org.springframework.kafka.annotation.KafkaListener) || @annotation(org.springframework.kafka.annotation.KafkaListeners)")
@@ -63,9 +72,9 @@ public class KafkaInterceptor {
             throwable = t;
             throw t;
         } finally {
-            if (throwable == null || !awaitForSuccessfullOnly) {
-                PROCESSED.addAll(PROCESSING);
-                PROCESSING.clear();
+            if (throwable == null || !isAwaitingForSuccessfulOnly()) {
+                PROCESSED.get().addAll(PROCESSING.get());
+                PROCESSING.get().clear();
             }
         }
     }
@@ -80,21 +89,38 @@ public class KafkaInterceptor {
     }
 
     public static Map<TopicPartition, Long> offsets() {
-        return PAST_OFFSETS;
+        return PAST_OFFSETS.get();
     }
 
-    private ConsumerFactory<?, ?> proxyOfConsumerFactory(DefaultKafkaConsumerFactory<?, ?> consumerFactory) {
+    static ConsumerFactory<?, ?> proxyOfConsumerFactory(DefaultKafkaConsumerFactory<?, ?> consumerFactory) {
+        LaneConsumers lanes = Lane.isParallel() ? new LaneConsumers(consumerFactory) : null;
         return (ConsumerFactory<?, ?>) Proxy.newProxyInstance(ConsumerFactory.class.getClassLoader(), new Class[]{ConsumerFactory.class}, (proxy, method, args) -> {
-            Object result = method.invoke(consumerFactory, args);
-            if ("createConsumer".equals(method.getName())) {
-                return createConsumerProxy((Consumer<?, ?>) result);
+            if (!"createConsumer".equals(method.getName())) {
+                return method.invoke(consumerFactory, args);
             }
-            return result;
+            int lane = lanes == null ? Lane.NONE : lanes.laneOf(args);
+            try (Lane.Binding ignored = Lane.bind(lane)) {
+                InvocationHandler handler = consumerHandler((Consumer<?, ?>) method.invoke(consumerFactory, args));
+                return Proxy.newProxyInstance(Consumer.class.getClassLoader(), new Class[]{Consumer.class}, lane == Lane.NONE ? handler : inLane(lane, handler));
+            }
         });
     }
 
-    private Object createConsumerProxy(Consumer<?, ?> consumer) {
-        return Proxy.newProxyInstance(Consumer.class.getClassLoader(), new Class[]{Consumer.class}, (proxy, method, args) -> {
+    private static InvocationHandler inLane(int lane, InvocationHandler handler) {
+        return (proxy, method, args) -> {
+            if ("poll".equals(method.getName())) {
+                // not restored afterwards, since the same thread is going to execute the listener
+                Lane.bind(lane);
+                return handler.invoke(proxy, method, args);
+            }
+            try (Lane.Binding ignored = Lane.bind(lane)) {
+                return handler.invoke(proxy, method, args);
+            }
+        };
+    }
+
+    private static InvocationHandler consumerHandler(Consumer<?, ?> consumer) {
+        return (proxy, method, args) -> {
             try {
                 return switch (method.getName()) {
                     case "poll" -> {
@@ -112,8 +138,8 @@ public class KafkaInterceptor {
                         }
 
                         for (ConsumerRecord<String, ?> record : consumerRecords) {
-                            PROCESSING.add("%s-%s@%s".formatted(record.topic(), record.partition(), record.offset()));
-                            CURRENT_OFFSETS.compute(topicPartitionOf(record),
+                            PROCESSING.get().add("%s-%s@%s".formatted(record.topic(), record.partition(), record.offset()));
+                            CURRENT_OFFSETS.get().compute(topicPartitionOf(record),
                                     (t, current) -> Math.max(ofNullable(current).orElse(0L), record.offset() + 1));
                             adjustedOffsetFor(topicPartitionOf(record));
                         }
@@ -156,17 +182,17 @@ public class KafkaInterceptor {
             } catch (InvocationTargetException e) {
                 throw e.getTargetException();
             }
-        });
+        };
     }
 
-    private <E> Map<TopicPartition, List<ConsumerRecord<E, E>>> rewriteOffsets(Map<TopicPartition, List<ConsumerRecord<E, E>>> records) {
+    private static <E> Map<TopicPartition, List<ConsumerRecord<E, E>>> rewriteOffsets(Map<TopicPartition, List<ConsumerRecord<E, E>>> records) {
         // rewriting the offsets in the messages
         records = records.entrySet().stream()
                 .collect(toMap(Map.Entry::getKey, e -> e.getValue().stream()
                         .map(record -> new ConsumerRecord<>(
                                 record.topic(),
                                 record.partition(),
-                                record.offset() - PAST_OFFSETS.getOrDefault(topicPartitionOf(record), 0L),
+                                record.offset() - PAST_OFFSETS.get().getOrDefault(topicPartitionOf(record), 0L),
                                 record.timestamp(),
                                 record.timestampType(),
                                 record.serializedKeySize(),
@@ -181,12 +207,12 @@ public class KafkaInterceptor {
     }
 
     @NotNull
-    private TopicPartition topicPartitionOf(ConsumerRecord<?, ?> record) {
+    private static TopicPartition topicPartitionOf(ConsumerRecord<?, ?> record) {
         return new TopicPartition(record.topic(), record.partition());
     }
 
     public static long adjustedOffsetFor(TopicPartition topicPartition) {
-        long offset = enabled ? PAST_OFFSETS.getOrDefault(topicPartition, 0L) : 0L;
+        long offset = ENABLED.get() ? PAST_OFFSETS.get().getOrDefault(topicPartition, 0L) : 0L;
         if (offset > 0) {
             log.debug("adjusted offset for %s is %s".formatted(topicPartition, offset));
         }
@@ -194,23 +220,23 @@ public class KafkaInterceptor {
     }
 
     public static SendResult<?, ?> waitUntilProcessed(SendResult<?, ?> result) {
-        awaitUntil(() -> PROCESSED.contains(result.getRecordMetadata().toString()));
-        PROCESSED.remove(result.getRecordMetadata().toString());
+        awaitUntil(() -> PROCESSED.get().contains(result.getRecordMetadata().toString()));
+        PROCESSED.get().remove(result.getRecordMetadata().toString());
         return result;
     }
 
     public static boolean isProcessed(String key) {
-        return PROCESSED.contains(key);
+        return PROCESSED.get().contains(key);
     }
 
     public static void removeProcessed(String key) {
-        PROCESSED.remove(key);
+        PROCESSED.get().remove(key);
     }
 
     public static void before() {
-        PAST_OFFSETS.putAll(CURRENT_OFFSETS);
-        CURRENT_OFFSETS.clear();
-        PROCESSING.clear();
-        PROCESSED.clear();
+        PAST_OFFSETS.get().putAll(CURRENT_OFFSETS.get());
+        CURRENT_OFFSETS.get().clear();
+        PROCESSING.get().clear();
+        PROCESSED.get().clear();
     }
 }

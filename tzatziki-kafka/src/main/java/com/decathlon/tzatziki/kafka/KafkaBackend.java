@@ -91,6 +91,19 @@ public interface KafkaBackend {
      */
     void enableOffsetManagement();
 
+    /**
+     * Stops the consumers of the application that belong to the given group, so that its offsets can be altered.
+     * <p>
+     * A consumer that is evicted from its group only finds out with its next heartbeat, and the group doesn't consume
+     * anything until all its members are back. The consumers that can be stopped should rather leave the group themselves.
+     *
+     * @return what restarts them
+     */
+    default Runnable stopConsumersOf(String groupId) {
+        return () -> {
+        };
+    }
+
     // ===== Admin =====
 
     Map<String, Object> adminProperties();

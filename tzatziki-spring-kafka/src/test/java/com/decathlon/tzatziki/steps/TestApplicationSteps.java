@@ -12,6 +12,8 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import io.cucumber.spring.CucumberContextConfiguration;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.MemberDescription;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,8 +23,12 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
+import java.util.Collection;
+import java.util.List;
+
 import static com.decathlon.tzatziki.utils.Patterns.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.boot.test.context.SpringBootTest.WebEnvironment.RANDOM_PORT;
 
 @CucumberContextConfiguration
@@ -86,6 +92,23 @@ public class TestApplicationSteps {
         );
     }
 
+    @Then(THAT + "the group " + VARIABLE + " has no member until its listeners are restarted$")
+    public void the_group_has_no_member_until_its_listeners_are_restarted(String groupId) throws Exception {
+        Runnable restartListeners = KafkaSteps.getBackend().stopConsumersOf(groupId);
+        try {
+            assertThat(membersOf(groupId)).isEmpty();
+        } finally {
+            restartListeners.run();
+        }
+        await().untilAsserted(() -> assertThat(membersOf(groupId)).isNotEmpty());
+    }
+
+    private static Collection<MemberDescription> membersOf(String groupId) throws Exception {
+        try (Admin admin = Admin.create(KafkaSteps.getBackend().adminProperties())) {
+            return admin.describeConsumerGroups(List.of(groupId)).describedGroups().get(groupId).get().members();
+        }
+    }
+
     @Then(THAT + "the message counter will success, error then success$")
     public void success_then_error_then_success_on_message_count() {
         Mockito.doCallRealMethod()
@@ -115,6 +138,6 @@ public class TestApplicationSteps {
 
     @Then(THAT + "the kafka interceptor success-only mode is disabled$")
     public void kafka_interceptor_success_only_mode_is_disabled() {
-        assertThat(KafkaInterceptor.awaitForSuccessfullOnly).isFalse();
+        assertThat(KafkaInterceptor.isAwaitingForSuccessfulOnly()).isFalse();
     }
 }

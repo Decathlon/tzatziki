@@ -1,19 +1,19 @@
 package com.decathlon.tzatziki.utils;
 
 import com.decathlon.tzatziki.steps.HttpSteps;
+import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.MappingBuilder;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 
 import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
 
-import static com.decathlon.tzatziki.steps.HttpSteps.MOCKED_PATHS;
-import static com.decathlon.tzatziki.steps.HttpSteps.wireMockServer;
 import static com.decathlon.tzatziki.utils.Comparison.CONTAINS;
 
 @SuppressWarnings("java:S1118")
 public class HttpUtils {
-    private static final List<MappingBuilder> PERSISTENT_MOCKS = new ArrayList<>();
+    private static final List<MappingBuilder> PERSISTENT_MOCKS = new CopyOnWriteArrayList<>();
 
     public static String url() {
         return HttpWiremockUtils.url();
@@ -64,9 +64,11 @@ public class HttpUtils {
 
         MappingBuilder request = interaction.request.toMappingBuilder(null,
                 HttpWiremockUtils.match(interaction.request.path), comparison).willReturn(responseDefinition);
-        wireMockServer.stubFor(request);
-        if(persistsAcrossResets) {
+        if (persistsAcrossResets) {
             PERSISTENT_MOCKS.add(request);
+            HttpSteps.allWireMockServers().forEach(server -> server.stubFor(request));
+        } else {
+            HttpSteps.wireMockServer().stubFor(request);
         }
     }
 
@@ -105,12 +107,13 @@ public class HttpUtils {
     }
 
     public static void reset() {
+        WireMockServer wireMockServer = HttpSteps.wireMockServer();
         wireMockServer.resetAll();
-        MOCKED_PATHS.clear();
+        HttpSteps.mockedPaths().clear();
         PERSISTENT_MOCKS.forEach(wireMockServer::stubFor);
     }
 
     public static Integer localPort() {
-        return HttpSteps.localPort;
+        return Lane.isBound() ? (Integer) HttpSteps.wireMockServer().port() : HttpSteps.localPort;
     }
 }

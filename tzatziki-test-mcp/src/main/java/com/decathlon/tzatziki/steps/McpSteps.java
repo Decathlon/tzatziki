@@ -1,6 +1,7 @@
 package com.decathlon.tzatziki.steps;
 
 import com.decathlon.tzatziki.config.McpClientConfiguration;
+import com.decathlon.tzatziki.parallel.SharedResource;
 import com.decathlon.tzatziki.utils.*;
 import io.cucumber.java.AfterAll;
 import io.cucumber.java.en.Then;
@@ -22,6 +23,7 @@ import static com.decathlon.tzatziki.utils.Mapper.readAsAListOf;
 import static com.decathlon.tzatziki.utils.Patterns.*;
 
 @Slf4j
+@SharedResource
 @SuppressWarnings("java:S100") // Allow method names with underscores for BDD steps
 public class McpSteps {
 

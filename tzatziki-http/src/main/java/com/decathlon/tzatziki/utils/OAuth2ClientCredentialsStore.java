@@ -17,8 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OAuth2ClientCredentialsStore {
 
-    private static final Map<String, OAuth2ClientConfig> clientConfigs = new ConcurrentHashMap<>();
-    private static final Map<String, String> accessTokens = new ConcurrentHashMap<>();
+    private static final LaneLocal<Map<String, OAuth2ClientConfig>> CLIENT_CONFIGS = new LaneLocal<>(ConcurrentHashMap::new);
+    private static final LaneLocal<Map<String, String>> ACCESS_TOKENS = new LaneLocal<>(ConcurrentHashMap::new);
 
     /**
      * Registers a new OAuth2 client and immediately fetches the access token.
@@ -31,18 +31,18 @@ public final class OAuth2ClientCredentialsStore {
      */
     public static void registerClient(String clientId, String clientSecret, String tokenUrl) {
         OAuth2ClientConfig newConfig = new OAuth2ClientConfig(clientId, clientSecret, tokenUrl);
-        OAuth2ClientConfig existingConfig = clientConfigs.get(clientId);
+        OAuth2ClientConfig existingConfig = CLIENT_CONFIGS.get().get(clientId);
 
         // Skip if client is already registered with the same configuration
-        if (newConfig.equals(existingConfig) && accessTokens.containsKey(clientId)) {
+        if (newConfig.equals(existingConfig) && ACCESS_TOKENS.get().containsKey(clientId)) {
             return;
         }
 
-        clientConfigs.put(clientId, newConfig);
+        CLIENT_CONFIGS.get().put(clientId, newConfig);
 
         // Fetch token immediately and cache it
         String accessToken = OAuth2TokenFetcher.fetchAccessToken(clientId, clientSecret, tokenUrl);
-        accessTokens.put(clientId, accessToken);
+        ACCESS_TOKENS.get().put(clientId, accessToken);
     }
 
     /**
@@ -53,7 +53,7 @@ public final class OAuth2ClientCredentialsStore {
      * @throws AssertionError if no token is found for the clientId
      */
     public static String getAccessToken(String clientId) {
-        String token = accessTokens.get(clientId);
+        String token = ACCESS_TOKENS.get().get(clientId);
         if (token == null) {
             throw new AssertionError("No OAuth2 access token found for clientId: " + clientId +
                     ". Please setup authentication first using: Setup authentication for clientId \"" +
@@ -69,7 +69,7 @@ public final class OAuth2ClientCredentialsStore {
      * @return true if the client is registered, false otherwise
      */
     public static boolean hasClient(String clientId) {
-        return clientConfigs.containsKey(clientId);
+        return CLIENT_CONFIGS.get().containsKey(clientId);
     }
 
     /**
@@ -77,8 +77,8 @@ public final class OAuth2ClientCredentialsStore {
      * Should be called between test scenarios.
      */
     public static void reset() {
-        clientConfigs.clear();
-        accessTokens.clear();
+        CLIENT_CONFIGS.get().clear();
+        ACCESS_TOKENS.get().clear();
     }
 
     /**

@@ -1,0 +1,1 @@
+org.springframework.test.context.ContextCustomizerFactory=com.decathlon.tzatziki.spring.jpa.parallel.LaneDatabaseContextCustomizerFactory
