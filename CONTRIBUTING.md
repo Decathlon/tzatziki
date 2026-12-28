@@ -33,6 +33,12 @@ Here are a few things you can do that will increase the likelihood of your pull 
 
 Work in Progress pull requests are also welcome to get feedback early on, or if there is something blocking you.
 
+## Workflow actions
+
+`.github/workflows/actions.lock` records the commit behind every action the workflows use. After adding, removing or
+changing a `uses:` line, regenerate it with the `gh actions-lock` GitHub CLI extension (`gh extension install
+github/gh-actions-lock` once, then `gh actions-lock --no-narrow` at the repository root) and commit it with your change.
+
 ## Resources
 
 - [How to Contribute to Open Source](https://opensource.guide/how-to-contribute/)
