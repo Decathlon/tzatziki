@@ -77,4 +77,20 @@ public class JacksonMapperTest {
         Assertions.assertEquals(1, users.size());
         Assertions.assertTrue(users.contains(User.builder().id(1).name("DVador").score(100).build()));
     }
+
+    @Test
+    public void dotNotationIsNotExpandedInStringValues() {
+        List<String> values = List.of(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<user xmlns=\"http://www.decathlon.com/user\"/>",
+                "Hello. Note: this is a sentence",
+                "www.decathlon.com:8080");
+
+        Assertions.assertEquals(values, Mapper.read(Mapper.toJson(values), List.class));
+        Assertions.assertEquals(values, Mapper.readAsAListOf(Mapper.toJson(values), String.class));
+    }
+
+    @Test
+    public void dotNotationIsExpandedWhenTheKeyContainsAColon() {
+        Assertions.assertEquals(Map.of("user", Map.of("ns:name", "bob")), Mapper.read("user.ns:name: bob", Map.class));
+    }
 }
