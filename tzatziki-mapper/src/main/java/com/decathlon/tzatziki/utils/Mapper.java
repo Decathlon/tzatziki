@@ -97,7 +97,8 @@ public class Mapper {
         for (int idx = 0; idx < lines.size(); idx++) {
             String line;
             String matchOnlyIfNonRegexFlag = "(?![ \"']*\\?e)";
-            String captureDotNotation = "(?>([ \\-]*))" + matchOnlyIfNonRegexFlag + "([^.:]+)\\.((?>[^:]+)(?<!\\d{4}-\\d{2}-\\d{2}T\\d{2}):" + matchOnlyIfNonRegexFlag + ".*)";
+            // a quoted scalar is not a key, and in YAML a key ends at the first colon followed by a space or the end of the line
+            String captureDotNotation = "(?>([ \\-]*))" + matchOnlyIfNonRegexFlag + "(?![\"'])([^.:]+)\\.([^:]++(?::(?=\\S)[^:]*+)*+:" + matchOnlyIfNonRegexFlag + ".*)";
             while ((line = lines.get(idx)).matches(captureDotNotation)) {
                 String rootObjectIndent = line.replaceAll(captureDotNotation, "$1").replace("-", " ");
                 String subObjectIndent = "  " + rootObjectIndent;
